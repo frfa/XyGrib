@@ -74,6 +74,10 @@ data_t  GriddedRecord::getInterpolatedValueUsingRegularGrid (
     lonLat2XY(lon, lat, &pi, &pj);
     i0 = (int) floor(pi);  // point 00
 	i1 = zero?0:i0+1;
+	// global grid: the neighbour of the last column is the first one (seam at 360 deg)
+	if (entireWorldInLongitude && i1 >= getNi()) {
+		i1 -= getNi();
+	}
 	
     j0 = (int) floor(pj);
 	j1 = j0+1;

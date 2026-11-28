@@ -125,7 +125,8 @@ MeteoTableDialog::MeteoTableDialog (
     }
 	if (!reader->isPointInMap (this->lon, this->lat)) {
 		this->lon += 360;
-		if (!reader->isPointInMap (this->lon, this->lat)) {
+		// a record covering the whole longitude range (global grid) contains any longitude
+		if (!reader->isPointInMap (this->lon, this->lat) && !record->isPointInMap (this->lon, this->lat)) {
 			QMessageBox::critical (this,
 					tr("Error"),tr("Can't create Meteotable:\n\nPoint outside GRIB area."));
 			return;
