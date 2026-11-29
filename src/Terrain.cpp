@@ -1108,13 +1108,12 @@ void Terrain::paintEvent(QPaintEvent *)
         QCursor oldcursor = cursor();
         setCursor(Qt::WaitCursor);
         
-        switch (currentFileType) {
-			case DATATYPE_GRIB :
-				drawer->draw_GSHHS_and_GriddedData 
-					(pnt, mustRedraw, isEarthMapValid, proj, griddedPlot, drawCartouche);
-				break;
-			default :
-				drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);
+        // the plotter is not set while a file is being loaded: draw only the map
+        if (currentFileType == DATATYPE_GRIB && griddedPlot != nullptr) {
+            drawer->draw_GSHHS_and_GriddedData (pnt, mustRedraw, isEarthMapValid, proj, griddedPlot, drawCartouche);
+        }
+        else {
+            drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);
         }
 		
         setCursor(oldcursor);
@@ -1142,13 +1141,12 @@ void Terrain::paintEvent(QPaintEvent *)
         }
     }
     else {
-        switch (currentFileType) {
-			case DATATYPE_GRIB :
-				drawer->draw_GSHHS_and_GriddedData 
-						(pnt, false, true, proj, griddedPlot);
-				break;
-			default :
-				drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);
+        // the plotter is not set while a file is being loaded: draw only the map
+        if (currentFileType == DATATYPE_GRIB && griddedPlot != nullptr) {
+            drawer->draw_GSHHS_and_GriddedData (pnt, false, true, proj, griddedPlot);
+        }
+        else {
+            drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);
         }
 	}
     
