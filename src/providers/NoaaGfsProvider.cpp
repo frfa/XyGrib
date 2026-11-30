@@ -62,11 +62,14 @@ void NoaaGfsProvider::startDownload(const GribRequestParams &params)
 
     // The only wave source available without the legacy server is NOAA GFS-Wave,
     // which is a WAVEWATCH III run: it is what the "WW3" entry maps to.
-    // GWAM and EWAM (DWD) have no direct downloader yet.
+    // GWAM and EWAM (DWD) are downloaded directly (DwdWaveProvider) only as
+    // wave-only requests; combining them with an atmospheric model is not supported yet.
     if (params.wvModel == "GWAM" || params.wvModel == "EWAM") {
         emit signalGribLoadError(tr(
-            "The %1 wave model has no direct download source yet.\n\n"
-            "Please select 'WW3' (NOAA GFS-Wave) instead.").arg(params.wvModel));
+            "The %1 wave model can only be downloaded directly with the "
+            "atmospheric model set to 'None'.\n\n"
+            "Please select 'None' as atmospheric model, or use 'WW3' "
+            "(NOAA GFS-Wave) together with this atmospheric model.").arg(params.wvModel));
         return;
     }
 

@@ -21,6 +21,8 @@ public:
     void stop() override;
     void abort() override;
 
+    static QByteArray decompressBz2(const QByteArray &compressedData);
+
 private slots:
     void slotFileFinished();
     void slotProbeFinished();
@@ -28,7 +30,6 @@ private slots:
 private:
     void processNextFile();
     QStringList buildParamList();
-    QByteArray decompressBz2(const QByteArray &compressedData);
 
     void probeForLatestCycle();
     void probeNextCandidate();
