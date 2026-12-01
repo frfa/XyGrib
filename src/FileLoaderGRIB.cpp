@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "FileLoaderGRIB.h"
 #include "providers/NoaaGfsProvider.h"
 #include "providers/DwdIconProvider.h"
+#include "providers/DwdWaveProvider.h"
 #include "providers/EcmwfProvider.h"
 #include "providers/MeteoFranceProvider.h"
 #include "providers/LegacyProxyProvider.h"
@@ -123,6 +124,9 @@ void FileLoaderGRIB::getGribFile(
 
     if (useProxy) {
         activeProvider = new LegacyProxyProvider(networkManager, this);
+    } else if (DwdWaveProvider::handles(atmModel, wvModel)) {
+        // Wave-only request of a DWD model (GWAM/EWAM)
+        activeProvider = new DwdWaveProvider(networkManager, this);
     } else if (atmModel.contains("ICON")) {
         activeProvider = new DwdIconProvider(networkManager, this);
     } else if (atmModel == "ECMWF") {

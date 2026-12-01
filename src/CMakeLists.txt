@@ -29,6 +29,7 @@ FileLoaderGRIB.h
 providers/AbstractGribProvider.h
 providers/NoaaGfsProvider.h
 providers/DwdIconProvider.h
+providers/DwdWaveProvider.h
 providers/EcmwfProvider.h
 providers/MeteoFranceProvider.h
 providers/LegacyProxyProvider.h
@@ -84,6 +85,7 @@ FileLoaderGRIB.cpp
 providers/AbstractGribProvider.cpp
 providers/NoaaGfsProvider.cpp
 providers/DwdIconProvider.cpp
+providers/DwdWaveProvider.cpp
 providers/EcmwfProvider.cpp
 providers/MeteoFranceProvider.cpp
 providers/LegacyProxyProvider.cpp

@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DialogServerStatus.h"
 #include "DialogProxy.h"
 #include "Util.h"
+#include "DwdWaveProvider.h"
 
 DialogLoadGRIB *globalDial;
 
@@ -570,7 +571,7 @@ void DialogLoadGRIB::slotAtmModelSettings()
         cbResolution->addItem("0.5");
         cbResolution->setEnabled(false);
         cbDays->clear();
-        cbDays->addItems(QStringList()<< "1"<<"2"<<"3"<<"4");
+        cbDays->addItems(QStringList()<< "1"<<"2"<<"3");
         ind = Util::getSetting("downloadIndNbDays", 3).toInt();
         ind = Util::inRange(ind, 0, cbDays->count()-1);
         cbDays->setCurrentIndex(ind);
@@ -1285,7 +1286,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
     {
         npts = (int) (  ceil(fabs(xmax-xmin)/0.05)
                                * ceil(fabs(ymax-ymin)/0.1) );
-        nbrec = (int) fmin(4,days)*24/interval +1;
+        nbrec = (int) fmin(3,days)*24/interval +1;
     }
 
 
@@ -1317,14 +1318,28 @@ void DialogLoadGRIB::slotParameterUpdated ()
 
     }
 
-    int wavEstimate = estimate - atmEstimate;
-    // reduce wave estimate due to land overlapping by average of 40%
-    wavEstimate = wavEstimate * 0.6;
-    // now adjusted estimate is
-    estimate = atmEstimate + wavEstimate;
+    // DWD wave-only requests are downloaded as whole files, so the size comes
+    // from measured file sizes and the land/packing reductions do not apply.
+    bool dwdDirect = !Util::getSetting("useLegacyProxyServer", false).toBool()
+                     && DwdWaveProvider::handles(atmosphericModel, waveModel);
+    if (dwdDirect)
+    {
+        qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
+                            chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
+                            chkWaveWind->isChecked(), days, interval);
+        estimate = (int) qMin<qint64>(bytes, 2000000000LL);
+    }
+    else
+    {
+        int wavEstimate = estimate - atmEstimate;
+        // reduce wave estimate due to land overlapping by average of 40%
+        wavEstimate = wavEstimate * 0.6;
+        // now adjusted estimate is
+        estimate = atmEstimate + wavEstimate;
 
-    // adjust for packing ~ 65%
-    estimate = estimate * 0.65;
+        // adjust for packing ~ 65%
+        estimate = estimate * 0.65;
+    }
 
     double estKB = estimate/1024.0;	// size in kb
 	QString ssz;
@@ -1335,19 +1350,29 @@ void DialogLoadGRIB::slotParameterUpdated ()
 	else
         ssz = QString("%1 MB").arg(estKB/1024.0,0,'f',1);
 
+    QString sizeMsg;
     //message if atm model selected but no parameters set
     if (atmEstimate == 0 && cbModel->currentIndex() != 0)
-        slotGribMessage(tr("Size: ≃ ") + ssz + tr(" (max 50 MB) - NOTE: No sfc. or alt. parameters are selected!"));
+        sizeMsg = tr("Size: ≃ ") + ssz + tr(" (max 50 MB) - NOTE: No sfc. or alt. parameters are selected!");
     //message if a wave model is selected but no wave parameter is ticked
     else if (cbWvModel->currentIndex() != 0
              && !chkWaveSig->isChecked()
              && !chkWaveSwell->isChecked()
              && !chkWaveWind->isChecked())
-        slotGribMessage(tr("Size: ≃ ") + ssz + tr(" (max 50 MB) - NOTE: No wave parameters are selected!"));
+        sizeMsg = tr("Size: ≃ ") + ssz + tr(" (max 50 MB) - NOTE: No wave parameters are selected!");
     else
-        slotGribMessage(tr("Size: ≃ ") + ssz + tr(" (max 50 MB)"));
+        sizeMsg = tr("Size: ≃ ") + ssz + tr(" (max 50 MB)");
     
-    if (estimate == 0 || estKB > 51200)
+    // Size cap: 50 MB in general. Direct DWD wave downloads are whole files
+    // fetched straight from DWD (there is no intermediate server to protect),
+    // so their cap is 100 MB, above the largest case tested (GWAM, 1 day, all
+    // wave parameters: about 71 MB, about 230 MB of RAM once loaded).
+    const double maxKB = dwdDirect ? 102400 : 51200;
+    if (dwdDirect)
+        sizeMsg.replace("50 MB", "100 MB");
+    slotGribMessage(sizeMsg);
+
+    if (estimate == 0 || estKB > maxKB)
         btOK->setEnabled(false);
     else
         btOK->setEnabled(true);
