@@ -37,7 +37,7 @@ public:
     static int horizonHours(const QString &wvModel);
     // Estimated size of the resulting GRIB file, from measured file sizes.
     static qint64 estimateBytes(const QString &wvModel, bool sgwh, bool swell,
-                                bool wwav, int days, int interval);
+                                bool wwav, bool wtot, int days, int interval);
 
 private slots:
     void slotProbeFinished();

@@ -18,8 +18,10 @@ const int   MAX_RETRIES   = 2;      // retries per file (2 s, then 5 s)
 // measured with grib_ls (totalLength) on real 12 UTC runs; the sum of a full
 // step matched the size of the saved file exactly.
 //   sgwh = swh;  swell = shts + swdir + mpts;  wwav = shww + wvdir + mpww
+//   wtot = mwd + tm10 (measured on a 00 UTC run)
 const qint64 GWAM_SGWH = 1069254, GWAM_SWELL = 3550762, GWAM_WWAV = 3636512;
 const qint64 EWAM_SGWH =  220575, EWAM_SWELL =  767439, EWAM_WWAV =  765516;
+const qint64 GWAM_WTOT = 2567258, EWAM_WTOT =  562240;
 }
 
 DwdWaveProvider::DwdWaveProvider(QNetworkAccessManager *manager, QObject *parent)
@@ -47,7 +49,7 @@ int DwdWaveProvider::horizonHours(const QString &wvModel)
 }
 
 qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool swell,
-                                      bool wwav, int days, int interval)
+                                      bool wwav, bool wtot, int days, int interval)
 {
     if (interval < 1 || days < 1) return 0;
     bool ewam = (wvModel == "EWAM");
@@ -57,6 +59,7 @@ qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool sw
     if (sgwh)  perStep += ewam ? EWAM_SGWH  : GWAM_SGWH;
     if (swell) perStep += ewam ? EWAM_SWELL : GWAM_SWELL;
     if (wwav)  perStep += ewam ? EWAM_WWAV  : GWAM_WWAV;
+    if (wtot)  perStep += ewam ? EWAM_WTOT  : GWAM_WTOT;
     return nbrec * perStep;
 }
 
@@ -100,6 +103,7 @@ void DwdWaveProvider::startDownload(const GribRequestParams &params)
     if (params.sgwh)  variables << "swh";
     if (params.swell) variables << "shts" << "mdts" << "mpts";
     if (params.wwav)  variables << "shww" << "mdww" << "mpww";
+    if (params.wtot)  variables << "mwd" << "tm10";
     if (variables.isEmpty()) {
         emit signalGribLoadError(tr("No wave parameter selected."));
         return;
