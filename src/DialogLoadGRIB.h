@@ -121,6 +121,7 @@ class DialogLoadGRIB : public DialogBoxBase
 //        QCheckBox *chkWaveMax;
         QCheckBox *chkWaveSwell;
         QCheckBox *chkWaveWind;
+        QCheckBox *chkWaveTotal;
         
         QPushButton *btOK;
         QPushButton *btCancel;

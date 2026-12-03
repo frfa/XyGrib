@@ -149,6 +149,7 @@ DialogLoadGRIB::DialogLoadGRIB (QNetworkAccessManager *netManager, QWidget *pare
     connect(chkWaveSig, SIGNAL(stateChanged(int)),this, SLOT(slotParameterUpdated()));
     connect(chkWaveSwell, SIGNAL(stateChanged(int)),this, SLOT(slotParameterUpdated()));
     connect(chkWaveWind, SIGNAL(stateChanged(int)),this, SLOT(slotParameterUpdated()));
+    connect(chkWaveTotal, SIGNAL(stateChanged(int)),this, SLOT(slotParameterUpdated()));
 }
 //-------------------------------------------------------------------------------
 void DialogLoadGRIB::slotAltitude_All ()
@@ -361,6 +362,7 @@ void DialogLoadGRIB::saveParametersSettings ()
     h.insert("downoadWaveSig",  chkWaveSig->isChecked());
     h.insert("downloadWaveSwell",  chkWaveSwell->isChecked());
     h.insert("downloadWaveWind",  chkWaveWind->isChecked());
+    h.insert("downloadWaveTotal",  chkWaveTotal->isChecked());
     Util::setSettings(h);
 }
 //-------------------------------------------------------------------------------
@@ -1088,6 +1090,7 @@ void DialogLoadGRIB::slotWaveModelSettings()
         chkWaveSig->setEnabled(false); chkWaveSig->setChecked(false);
         chkWaveSwell->setEnabled(false); chkWaveSwell->setChecked(false);
         chkWaveWind->setEnabled(false); chkWaveWind->setChecked(false);
+        chkWaveTotal->setEnabled(false); chkWaveTotal->setChecked(false);
     }
     else
     {
@@ -1322,11 +1325,13 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // from measured file sizes and the land/packing reductions do not apply.
     bool dwdDirect = !Util::getSetting("useLegacyProxyServer", false).toBool()
                      && DwdWaveProvider::handles(atmosphericModel, waveModel);
+    // Total waves (mwd + tm10) are only available from DWD Open Data.
+    chkWaveTotal->setEnabled(dwdDirect);
     if (dwdDirect)
     {
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
                             chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
-                            chkWaveWind->isChecked(), days, interval);
+                            chkWaveWind->isChecked(), chkWaveTotal->isChecked(), days, interval);
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
     }
     else
@@ -1358,7 +1363,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
     else if (cbWvModel->currentIndex() != 0
              && !chkWaveSig->isChecked()
              && !chkWaveSwell->isChecked()
-             && !chkWaveWind->isChecked())
+             && !chkWaveWind->isChecked()
+             && !(chkWaveTotal->isEnabled() && chkWaveTotal->isChecked()))
         sizeMsg = tr("Size: ≃ ") + ssz + tr(" (max 50 MB) - NOTE: No wave parameters are selected!");
     else
         sizeMsg = tr("Size: ≃ ") + ssz + tr(" (max 50 MB)");
@@ -1366,7 +1372,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // Size cap: 50 MB in general. Direct DWD wave downloads are whole files
     // fetched straight from DWD (there is no intermediate server to protect),
     // so their cap is 100 MB, above the largest case tested (GWAM, 1 day, all
-    // wave parameters: about 71 MB, about 230 MB of RAM once loaded).
+    // wave parameters including total waves: about 93 MB).
     const double maxKB = dwdDirect ? 102400 : 51200;
     if (dwdDirect)
         sizeMsg.replace("50 MB", "100 MB");
@@ -1418,7 +1424,8 @@ void DialogLoadGRIB::slotBtOK()
                     waveModel,
                     chkWaveSig->isChecked(),
                     chkWaveSwell->isChecked(),
-                    chkWaveWind->isChecked()
+                    chkWaveWind->isChecked(),
+                    chkWaveTotal->isEnabled() && chkWaveTotal->isChecked()
 
 				);
 }
@@ -1692,10 +1699,13 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
     assert (chkWaveSwell);
     chkWaveWind  = new QCheckBox (tr("Wind waves"));
     assert (chkWaveWind);
+    chkWaveTotal  = new QCheckBox (tr("Mean direction/period"));
+    assert (chkWaveTotal);
 	
     chkWaveSig->setChecked  (Util::getSetting("downoadWaveSig", false).toBool());
     chkWaveSwell->setChecked  (Util::getSetting("downloadWaveSwell", false).toBool());
     chkWaveWind->setChecked  (Util::getSetting("downloadWaveWind", false).toBool());
+    chkWaveTotal->setChecked  (Util::getSetting("downloadWaveTotal", false).toBool());
 	
 	//----------------------------------------------------------------
     btOK     = new QPushButton(tr("Download"), this);
@@ -1879,6 +1889,7 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
         tgrid->addWidget (chkWaveSig, lig++, col, Qt::AlignLeft);
         tgrid->addWidget (chkWaveSwell, lig++, col, Qt::AlignLeft);
         tgrid->addWidget (chkWaveWind, lig++, col, Qt::AlignLeft);
+        tgrid->addWidget (chkWaveTotal, lig++, col, Qt::AlignLeft);
 		
 
     tabWidget->addTab (tabbox, tr("Wave Data"));

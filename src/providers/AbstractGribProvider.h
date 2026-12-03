@@ -48,6 +48,7 @@ struct GribRequestParams {
     bool sgwh;
     bool swell;
     bool wwav;
+    bool wtot;   // total waves: mean direction + mean period (DWD only)
 };
 
 class AbstractGribProvider : public QObject
