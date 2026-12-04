@@ -27,6 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DialogProxy.h"
 #include "Util.h"
 #include "DwdWaveProvider.h"
+#include "DwdIconProvider.h"
+#include "DwdComboProvider.h"
 
 DialogLoadGRIB *globalDial;
 
@@ -1164,8 +1166,61 @@ void DialogLoadGRIB::setWaveSelectors ()
     cbInterval->setMinimumWidth (0);
 }
 //-------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------
+// ICON-EU together with GWAM or EWAM is downloaded by DwdComboProvider: both
+// models only share the 00 and 12 UTC cycles, GWAM is 3-hourly and EWAM ends
+// at +78 h. With ICON-EU alone, the usual ICON-EU choices are restored.
+// The lists are rebuilt only when they change, keeping the current choice.
+void DialogLoadGRIB::setComboSelectors ()
+{
+    if (cbModel->currentText() != "ICON-EU")
+        return;
+    QString wv = cbWvModel->currentText();
+    bool combo = !Util::getSetting("useLegacyProxyServer", false).toBool()
+                 && DwdComboProvider::handles("ICON-EU", wv);
+
+    QStringList cycles = combo ? QStringList{"last", "00", "12"}
+                               : QStringList{"last", "00", "06", "12", "18"};
+    QStringList current;
+    for (int i = 0; i < cbRunCycle->count(); i++)
+        current << cbRunCycle->itemData(i).toString();
+    if (current != cycles) {
+        QString sel = cbRunCycle->currentData().toString();
+        cbRunCycle->clear();
+        for (const QString &c : cycles) {
+            QString label = tr("Last");
+            if (c == "00") label = tr("0 hr");
+            if (c == "06") label = tr("6 hr");
+            if (c == "12") label = tr("12 hr");
+            if (c == "18") label = tr("18 hr");
+            cbRunCycle->addItem(label, c);
+        }
+        int i = cbRunCycle->findData(sel);
+        cbRunCycle->setCurrentIndex(i >= 0 ? i : 0);
+    }
+
+    auto setItems = [](QComboBox *cb, const QStringList &items, bool fallbackLast) {
+        QStringList cur;
+        for (int i = 0; i < cb->count(); i++)
+            cur << cb->itemText(i);
+        if (cur == items)
+            return;
+        QString sel = cb->currentText();
+        cb->clear();
+        cb->addItems(items);
+        int i = cb->findText(sel);
+        cb->setCurrentIndex(i >= 0 ? i : (fallbackLast ? cb->count() - 1 : 0));
+    };
+    setItems(cbInterval, (combo && wv == "GWAM") ? QStringList{"3", "6", "12"}
+                                                 : QStringList{"1", "3", "6", "12"}, false);
+    setItems(cbDays, (combo && wv == "EWAM") ? QStringList{"1", "2", "3", "4"}
+                                             : QStringList{"1", "2", "3", "4", "5"}, true);
+}
+//-------------------------------------------------------------------------------
 void DialogLoadGRIB::slotParameterUpdated ()
 {
+    // adapt the selectors to ICON-EU + GWAM/EWAM if needed
+    setComboSelectors();
     // propage the change
     updateParameters();
 
@@ -1323,16 +1378,34 @@ void DialogLoadGRIB::slotParameterUpdated ()
 
     // DWD wave-only requests are downloaded as whole files, so the size comes
     // from measured file sizes and the land/packing reductions do not apply.
-    bool dwdDirect = !Util::getSetting("useLegacyProxyServer", false).toBool()
-                     && DwdWaveProvider::handles(atmosphericModel, waveModel);
+    bool noProxy = !Util::getSetting("useLegacyProxyServer", false).toBool();
+    bool dwdDirect = noProxy && DwdWaveProvider::handles(atmosphericModel, waveModel);
+    // ICON-EU + GWAM/EWAM in a single file (DwdComboProvider), used when at
+    // least one wave parameter is selected.
+    bool comboModels = noProxy && DwdComboProvider::handles(atmosphericModel, waveModel);
     // Total waves (mwd + tm10) are only available from DWD Open Data.
-    chkWaveTotal->setEnabled(dwdDirect);
+    chkWaveTotal->setEnabled(dwdDirect || comboModels);
+    bool dwdCombo = comboModels
+                    && (chkWaveSig->isChecked() || chkWaveSwell->isChecked()
+                        || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
     if (dwdDirect)
     {
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
                             chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
                             chkWaveWind->isChecked(), chkWaveTotal->isChecked(), days, interval);
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
+    }
+    else if (dwdCombo)
+    {
+        // Both models are downloaded as whole files (ICON-EU European domain,
+        // GWAM global), for the forecast steps common to the two of them.
+        qint64 steps = DwdComboProvider::commonHours(waveModel, days, interval).size();
+        qint64 perStep = DwdIconProvider::bytesPerStep(pressure, wind, temp, humid,
+                                                       rain, cloud, GUSTsfc, snowDepth)
+                       + DwdWaveProvider::bytesPerStep(waveModel,
+                            chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
+                            chkWaveWind->isChecked(), chkWaveTotal->isChecked());
+        estimate = (int) qMin<qint64>(steps * perStep, 2000000000LL);
     }
     else
     {
@@ -1373,8 +1446,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // fetched straight from DWD (there is no intermediate server to protect),
     // so their cap is 100 MB, above the largest case tested (GWAM, 1 day, all
     // wave parameters including total waves: about 93 MB).
-    const double maxKB = dwdDirect ? 102400 : 51200;
-    if (dwdDirect)
+    // Same 100 MB cap for ICON-EU + GWAM/EWAM (DwdComboProvider).
+    const double maxKB = (dwdDirect || dwdCombo) ? 102400 : 51200;
+    if (dwdDirect || dwdCombo)
         sizeMsg.replace("50 MB", "100 MB");
     slotGribMessage(sizeMsg);
 

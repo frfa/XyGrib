@@ -19,7 +19,8 @@ XyGrib: meteorological GRIB file viewer
 // Each (variable, forecast hour) is a separate bzip2-compressed GRIB2 file.
 // The provider fetches them one at a time, decompresses them and concatenates
 // the messages into a single GRIB2 file, one forecast step after another.
-// Used only when no atmospheric model is selected ("None").
+// Used for wave-only requests (atmospheric model "None") and by
+// DwdComboProvider together with ICON-EU.
 class DwdWaveProvider : public AbstractGribProvider
 {
     Q_OBJECT
@@ -38,6 +39,12 @@ public:
     // Estimated size of the resulting GRIB file, from measured file sizes.
     static qint64 estimateBytes(const QString &wvModel, bool sgwh, bool swell,
                                 bool wwav, bool wtot, int days, int interval);
+    // Bytes of one forecast step in the saved file, from measured sizes.
+    static qint64 bytesPerStep(const QString &wvModel, bool sgwh, bool swell,
+                               bool wwav, bool wtot);
+    // URL of one DWD wave file.
+    static QString urlFor(const QString &model, const QString &cycleDate,
+                          const QString &cycleHour, const QString &variable, int hour);
 
 private slots:
     void slotProbeFinished();

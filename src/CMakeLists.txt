@@ -30,6 +30,7 @@ providers/AbstractGribProvider.h
 providers/NoaaGfsProvider.h
 providers/DwdIconProvider.h
 providers/DwdWaveProvider.h
+providers/DwdComboProvider.h
 providers/EcmwfProvider.h
 providers/MeteoFranceProvider.h
 providers/LegacyProxyProvider.h
@@ -86,6 +87,7 @@ providers/AbstractGribProvider.cpp
 providers/NoaaGfsProvider.cpp
 providers/DwdIconProvider.cpp
 providers/DwdWaveProvider.cpp
+providers/DwdComboProvider.cpp
 providers/EcmwfProvider.cpp
 providers/MeteoFranceProvider.cpp
 providers/LegacyProxyProvider.cpp

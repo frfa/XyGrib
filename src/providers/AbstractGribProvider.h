@@ -10,6 +10,7 @@ XyGrib: meteorological GRIB file viewer
 #include <QString>
 #include <QByteArray>
 #include <QDateTime>
+#include <QVector>
 
 struct GribRequestParams {
     QString atmModel;
@@ -49,6 +50,12 @@ struct GribRequestParams {
     bool swell;
     bool wwav;
     bool wtot;   // total waves: mean direction + mean period (DWD only)
+
+    // Set only by DwdComboProvider: when not empty, the DWD providers download
+    // exactly this cycle (cycleDate + cycle) and these forecast hours, without
+    // probing the server.
+    QString cycleDate;            // YYYYMMDD
+    QVector<int> forecastHours;
 };
 
 class AbstractGribProvider : public QObject

@@ -149,6 +149,7 @@ class DialogLoadGRIB : public DialogBoxBase
         void    updateParameters();
 		void    saveParametersSettings ();
         void    setWaveSelectors();
+        void setComboSelectors ();
 
         void    addSeparator (QLayout *layout, char orientation);	// 'H' or 'V'
         QFrame *newSeparator (char orientation);	// 'H' or 'V'

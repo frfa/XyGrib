@@ -22,6 +22,16 @@ public:
     void abort() override;
 
     static QByteArray decompressBz2(const QByteArray &compressedData);
+    // Forecast hours published by ICON-EU for a request: hourly up to +78 h,
+    // then 3-hourly up to +120 h when the interval allows it.
+    static QVector<int> forecastHoursFor(int days, int interval);
+    // URL of one ICON-EU single-level file.
+    static QString urlFor(const QString &cycleDate, const QString &cycleHour,
+                          const QString &param, int hour);
+    // Bytes of one forecast step in the saved file (whole European domain),
+    // from measured sizes; same parameter choice as the download.
+    static qint64 bytesPerStep(bool pressure, bool wind, bool temp, bool humid,
+                               bool rain, bool cloud, bool gust, bool snowDepth);
 
 private slots:
     void slotFileFinished();

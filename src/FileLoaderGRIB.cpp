@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "providers/NoaaGfsProvider.h"
 #include "providers/DwdIconProvider.h"
 #include "providers/DwdWaveProvider.h"
+#include "providers/DwdComboProvider.h"
 #include "providers/EcmwfProvider.h"
 #include "providers/MeteoFranceProvider.h"
 #include "providers/LegacyProxyProvider.h"
@@ -129,6 +130,10 @@ void FileLoaderGRIB::getGribFile(
     } else if (DwdWaveProvider::handles(atmModel, wvModel)) {
         // Wave-only request of a DWD model (GWAM/EWAM)
         activeProvider = new DwdWaveProvider(networkManager, this);
+    } else if (DwdComboProvider::handles(atmModel, wvModel)
+               && (sgwh || swell || wwav || wtot)) {
+        // ICON-EU together with a DWD wave model, in a single file
+        activeProvider = new DwdComboProvider(networkManager, this);
     } else if (atmModel.contains("ICON")) {
         activeProvider = new DwdIconProvider(networkManager, this);
     } else if (atmModel == "ECMWF") {
