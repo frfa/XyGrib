@@ -50,6 +50,7 @@ struct GribRequestParams {
     bool swell;
     bool wwav;
     bool wtot;   // total waves: mean direction + mean period (DWD only)
+    bool wvwind; // wind from the wave model: dd_10m + sp_10m (DWD only)
 
     // Set only by DwdComboProvider: when not empty, the DWD providers download
     // exactly this cycle (cycleDate + cycle) and these forecast hours, without

@@ -78,7 +78,8 @@ void FileLoaderGRIB::getGribFile(
         bool sgwh,
         bool swell,
         bool wwav,
-        bool wtot
+        bool wtot,
+        bool wvwind
 	)
 {
     GribRequestParams params;
@@ -117,6 +118,7 @@ void FileLoaderGRIB::getGribFile(
     params.swell = swell;
     params.wwav = wwav;
     params.wtot = wtot;
+    params.wvwind = wvwind;
 
     if (activeProvider) {
         activeProvider->deleteLater();

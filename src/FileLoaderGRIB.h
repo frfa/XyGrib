@@ -54,7 +54,8 @@ class FileLoaderGRIB : public QObject, FileLoader
                 bool sgwh,
                 bool swell,
                 bool wwav,
-                bool wtot
+                bool wtot,
+                bool wvwind
             );
         void stop();
         void abort();

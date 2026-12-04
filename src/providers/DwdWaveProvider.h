@@ -38,10 +38,10 @@ public:
     static int horizonHours(const QString &wvModel);
     // Estimated size of the resulting GRIB file, from measured file sizes.
     static qint64 estimateBytes(const QString &wvModel, bool sgwh, bool swell,
-                                bool wwav, bool wtot, int days, int interval);
+                                bool wwav, bool wtot, bool wvwind, int days, int interval);
     // Bytes of one forecast step in the saved file, from measured sizes.
     static qint64 bytesPerStep(const QString &wvModel, bool sgwh, bool swell,
-                               bool wwav, bool wtot);
+                               bool wwav, bool wtot, bool wvwind);
     // URL of one DWD wave file.
     static QString urlFor(const QString &model, const QString &cycleDate,
                           const QString &cycleHour, const QString &variable, int hour);
