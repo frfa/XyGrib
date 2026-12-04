@@ -48,19 +48,25 @@ int DwdWaveProvider::horizonHours(const QString &wvModel)
     return wvModel == "EWAM" ? 78 : 174;
 }
 
-qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool swell,
-                                      bool wwav, bool wtot, int days, int interval)
+qint64 DwdWaveProvider::bytesPerStep(const QString &wvModel, bool sgwh, bool swell,
+                                     bool wwav, bool wtot)
 {
-    if (interval < 1 || days < 1) return 0;
     bool ewam = (wvModel == "EWAM");
-    int hours = qMin(days * 24, horizonHours(wvModel));
-    qint64 nbrec = hours / interval + 1;
     qint64 perStep = 0;
     if (sgwh)  perStep += ewam ? EWAM_SGWH  : GWAM_SGWH;
     if (swell) perStep += ewam ? EWAM_SWELL : GWAM_SWELL;
     if (wwav)  perStep += ewam ? EWAM_WWAV  : GWAM_WWAV;
     if (wtot)  perStep += ewam ? EWAM_WTOT  : GWAM_WTOT;
-    return nbrec * perStep;
+    return perStep;
+}
+
+qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool swell,
+                                      bool wwav, bool wtot, int days, int interval)
+{
+    if (interval < 1 || days < 1) return 0;
+    int hours = qMin(days * 24, horizonHours(wvModel));
+    qint64 nbrec = hours / interval + 1;
+    return nbrec * bytesPerStep(wvModel, sgwh, swell, wwav, wtot);
 }
 
 void DwdWaveProvider::stop()
@@ -77,6 +83,12 @@ void DwdWaveProvider::abort()
 }
 
 QString DwdWaveProvider::fileUrl(const QString &variable, int hour) const
+{
+    return urlFor(model, cycleDate, cycleHour, variable, hour);
+}
+
+QString DwdWaveProvider::urlFor(const QString &model, const QString &cycleDate,
+                                const QString &cycleHour, const QString &variable, int hour)
 {
     // <base>/<model>/grib/<CC>/<var>/<MODEL>_<VAR>_<YYYYMMDD><CC>_<HHH>.grib2.bz2
     QString file = model + "_" + variable.toUpper() + "_" + cycleDate + cycleHour
@@ -113,8 +125,17 @@ void DwdWaveProvider::startDownload(const GribRequestParams &params)
     int hours = qMin(params.days * 24, horizonHours(model));
     forecastHours.clear();
     for (int h = 0; h <= hours; h += interval) forecastHours.append(h);
+    if (!params.forecastHours.isEmpty()) forecastHours = params.forecastHours;
 
     emit signalGribStartLoadData();
+
+    // Cycle and hours fixed by DwdComboProvider: no probing.
+    if (!params.cycleDate.isEmpty()) {
+        cycleDate = params.cycleDate;
+        cycleHour = QString("%1").arg(params.cycle.toInt(), 2, 10, QChar('0'));
+        startSteps();
+        return;
+    }
     emit signalGribSendMessage(tr("Detecting latest DWD %1 cycle...").arg(model));
 
     // Candidate cycles (00 and 12 UTC), newest first, never in the future.
