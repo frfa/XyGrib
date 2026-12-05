@@ -19,9 +19,11 @@ const int   MAX_RETRIES   = 2;      // retries per file (2 s, then 5 s)
 // step matched the size of the saved file exactly.
 //   sgwh = swh;  swell = shts + swdir + mpts;  wwav = shww + wvdir + mpww
 //   wtot = mwd + tm10 (measured on a 00 UTC run)
+//   wvwind = dd_10m + sp_10m (measured on a 00 UTC run)
 const qint64 GWAM_SGWH = 1069254, GWAM_SWELL = 3550762, GWAM_WWAV = 3636512;
 const qint64 EWAM_SGWH =  220575, EWAM_SWELL =  767439, EWAM_WWAV =  765516;
 const qint64 GWAM_WTOT = 2567258, EWAM_WTOT =  562240;
+const qint64 GWAM_WIND = 2653008, EWAM_WIND =  562240;
 }
 
 DwdWaveProvider::DwdWaveProvider(QNetworkAccessManager *manager, QObject *parent)
@@ -49,7 +51,7 @@ int DwdWaveProvider::horizonHours(const QString &wvModel)
 }
 
 qint64 DwdWaveProvider::bytesPerStep(const QString &wvModel, bool sgwh, bool swell,
-                                     bool wwav, bool wtot)
+                                     bool wwav, bool wtot, bool wvwind)
 {
     bool ewam = (wvModel == "EWAM");
     qint64 perStep = 0;
@@ -57,16 +59,17 @@ qint64 DwdWaveProvider::bytesPerStep(const QString &wvModel, bool sgwh, bool swe
     if (swell) perStep += ewam ? EWAM_SWELL : GWAM_SWELL;
     if (wwav)  perStep += ewam ? EWAM_WWAV  : GWAM_WWAV;
     if (wtot)  perStep += ewam ? EWAM_WTOT  : GWAM_WTOT;
+    if (wvwind) perStep += ewam ? EWAM_WIND  : GWAM_WIND;
     return perStep;
 }
 
 qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool swell,
-                                      bool wwav, bool wtot, int days, int interval)
+                                      bool wwav, bool wtot, bool wvwind, int days, int interval)
 {
     if (interval < 1 || days < 1) return 0;
     int hours = qMin(days * 24, horizonHours(wvModel));
     qint64 nbrec = hours / interval + 1;
-    return nbrec * bytesPerStep(wvModel, sgwh, swell, wwav, wtot);
+    return nbrec * bytesPerStep(wvModel, sgwh, swell, wwav, wtot, wvwind);
 }
 
 void DwdWaveProvider::stop()
@@ -116,6 +119,7 @@ void DwdWaveProvider::startDownload(const GribRequestParams &params)
     if (params.swell) variables << "shts" << "mdts" << "mpts";
     if (params.wwav)  variables << "shww" << "mdww" << "mpww";
     if (params.wtot)  variables << "mwd" << "tm10";
+    if (params.wvwind) variables << "dd_10m" << "sp_10m";
     if (variables.isEmpty()) {
         emit signalGribLoadError(tr("No wave parameter selected."));
         return;
