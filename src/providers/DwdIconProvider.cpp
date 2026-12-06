@@ -3,6 +3,7 @@ XyGrib: meteorological GRIB file viewer
 ***********************************************************************/
 
 #include "DwdIconProvider.h"
+#include "GribCropper.h"
 #include "Util.h"
 #include <bzlib.h>
 #include <cstdio>
@@ -228,6 +229,8 @@ void DwdIconProvider::processNextFile()
 
         QString outFileName = QString("icon-eu_%1_%2z.grb2").arg(cycleDate).arg(cycleHour);
         emit signalGribSendMessage(tr("ICON-EU download complete: %1 KB").arg(accumulatedGribData.size() / 1024));
+        accumulatedGribData = GribCropper::cropToArea(accumulatedGribData,
+                requestParams.x0, requestParams.x1, requestParams.y0, requestParams.y1);
         emit signalGribDataReceived(&accumulatedGribData, outFileName);
         return;
     }

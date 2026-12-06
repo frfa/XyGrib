@@ -31,6 +31,7 @@ providers/NoaaGfsProvider.h
 providers/DwdIconProvider.h
 providers/DwdWaveProvider.h
 providers/DwdComboProvider.h
+providers/GribCropper.h
 providers/EcmwfProvider.h
 providers/MeteoFranceProvider.h
 providers/LegacyProxyProvider.h
@@ -88,6 +89,7 @@ providers/NoaaGfsProvider.cpp
 providers/DwdIconProvider.cpp
 providers/DwdWaveProvider.cpp
 providers/DwdComboProvider.cpp
+providers/GribCropper.cpp
 providers/EcmwfProvider.cpp
 providers/MeteoFranceProvider.cpp
 providers/LegacyProxyProvider.cpp
@@ -134,6 +136,8 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/util)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/providers)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/map ${MAP_GENERATED_HEADERS})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/GUI ${GUI_GENERATED_HEADERS})
+
+target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${AEC_INCLUDE_DIR})
 
 target_link_libraries(${CMAKE_PROJECT_NAME} g2clib gui util map ${LIBNOVA_LIBRARY} ${OPENJPEG_LIBRARIES} ${Qt5Core_LIBRARIES} ${Qt5Gui_LIBRARIES} ${Qt5Widgets_LIBRARIES} ${Qt5Network_LIBRARIES} ${Qt5Xml_LIBRARIES} ${Qt5PrintSupport_LIBRARIES} ${BZIP2_LIBRARIES} ${ZLIB_LIBRARIES} ${PROJ_LIBRARIES} ${PNG_LIBRARIES})
 
