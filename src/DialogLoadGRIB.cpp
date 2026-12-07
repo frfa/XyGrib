@@ -300,9 +300,10 @@ void DialogLoadGRIB::slotGribStartLoadData()
 //----------------------------------------------------
 void DialogLoadGRIB::slotGribReadProgress(int step, int done, int total)
 {
-    if (step == 1 && total == 100) {
-        // Percentage progress (NoaaGfsProvider): done is 0..100
-        progressBar->setRange(0,100);
+    if (step == 1 && total > 0) {
+        // Progress as done / total: a percentage (NoaaGfsProvider, DWD waves:
+        // total 100) or files / steps done (DWD ICON, ECMWF, Meteo-France)
+        progressBar->setRange(0,total);
         progressBar->setValue(done);
     }
     else if (step < 2) {
