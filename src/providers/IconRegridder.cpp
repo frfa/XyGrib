@@ -12,6 +12,11 @@ const double IconRegridder::EU_LON0 = -23.5;
 const double IconRegridder::EU_D = 0.0625;
 const int IconRegridder::EU_NJ = 657;
 const int IconRegridder::EU_NI = 1377;
+const double IconRegridder::GL_LAT0 = -90.0;
+const double IconRegridder::GL_LON0 = -180.0;
+const double IconRegridder::GL_D = 0.125;
+const int IconRegridder::GL_NJ = 1441;
+const int IconRegridder::GL_NI = 2880;
 
 namespace {
 
@@ -228,11 +233,11 @@ bool IconRegridder::setGrid(const QByteArray &clatMsg, const QByteArray &clonMsg
         return fail("CLAT and CLON differ in size");
 
     nCells = int(la.size());
-    clat.swap(la);
-    clon.swap(lo);
+    clat.assign(la.begin(), la.end());
+    clon.assign(lo.begin(), lo.end());
     cx.resize(nCells); cy.resize(nCells); cz.resize(nCells);
     for (int i = 0; i < nCells; i++) {
-        double phi = clat[i] * DEG, lam = clon[i] * DEG;
+        double phi = la[i] * DEG, lam = lo[i] * DEG;
         cx[i] = std::cos(phi) * std::cos(lam);
         cy[i] = std::cos(phi) * std::sin(lam);
         cz[i] = std::sin(phi);
@@ -254,8 +259,15 @@ bool IconRegridder::setTarget(double lat0, double lon0, double dlat, double dlon
     double w = west, e = east;
     while (w < lon0 - 180) { w += 360; e += 360; }
     while (w >= lon0 + 180) { w -= 360; e -= 360; }
-    int i0 = std::max(0, int(std::floor((w - lon0) / dlon)) - 1);
-    int i1 = std::min(ni - 1, int(std::ceil((e - lon0) / dlon)) + 1);
+    int i0 = int(std::floor((w - lon0) / dlon)) - 1;
+    int i1 = int(std::ceil((e - lon0) / dlon)) + 1;
+    if (ni * dlon >= 360.0 - 1e-9) {
+        // global grid: the area may cross the grid's first column
+        if (i1 - i0 + 1 > ni) i1 = i0 + ni - 1;
+    } else {
+        i0 = std::max(0, i0);
+        i1 = std::min(ni - 1, i1);
+    }
     if (j1 - j0 < 1 || i1 - i0 < 1) {
         tNi = tNj = 0;
         return false;
@@ -305,9 +317,20 @@ void IconRegridder::buildNeighbours()
     for (int j = 0; j < tNj; j++) {
         const double lat = tLat0 + j * tDlat;
         const double phi = lat * DEG;
-        // longitude buckets needed to cover maxRing latitude buckets of distance
-        const double cosl = std::max(0.02, std::cos((std::fabs(lat) + MAX_DIST_DEG) * DEG));
-        const int ringLon = std::min(nbLon / 2, int(std::ceil(maxRing / cosl)));
+        // longitude buckets needed to cover maxRing latitude buckets of
+        // distance; near a pole the neighbours can be at any longitude
+        int diMin, diMax;
+        const double latEdge = std::fabs(lat) + (maxRing + 1) * BUCKET_DEG;
+        int ringLon = nbLon;
+        if (latEdge < 89.0)
+            ringLon = int(std::ceil(maxRing / std::cos(latEdge * DEG)));
+        if (2 * ringLon + 1 >= nbLon) {         // whole circle, each bucket once
+            diMin = -(nbLon / 2);
+            diMax = diMin + nbLon - 1;
+        } else {
+            diMin = -ringLon;
+            diMax = ringLon;
+        }
         const int bj = bLat(lat);
         for (int i = 0; i < tNi; i++) {
             const double lon = tLon0 + i * tDlon;
@@ -321,7 +344,7 @@ void IconRegridder::buildNeighbours()
             for (int dj = -maxRing; dj <= maxRing; dj++) {
                 int rb = bj + dj;
                 if (rb < 0 || rb >= nbLat) continue;
-                for (int di = -ringLon; di <= ringLon; di++) {
+                for (int di = diMin; di <= diMax; di++) {
                     int cb = ((bi + di) % nbLon + nbLon) % nbLon;
                     size_t b = size_t(rb) * nbLon + cb;
                     for (int32_t q = start[b]; q < start[b + 1]; q++) {
@@ -387,6 +410,14 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
             continue;
         }
 
+        // Geopotential (0-3-4, m2/s2, DWD's FI) becomes geopotential height
+        // (0-3-5, gpm), the parameter XyGrib displays and plots.
+        const unsigned char *s4 = s.p[4];
+        const bool geopot = msg[6] == 0 && s.len[4] >= 11 && s4[9] == 3 && s4[10] == 4;
+        const double G0 = 9.80665;
+        if (geopot)
+            for (double &x : v) x /= G0;
+
         // Interpolation
         const size_t nNodes = size_t(tNi) * tNj;
         std::vector<double> out(nNodes, std::numeric_limits<double>::quiet_NaN());
@@ -407,10 +438,16 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
 
         // Packing of the native message (template 5.0 and 5.42 share it)
         const unsigned char *s5 = s.p[5];
-        const float R = getF32(s5 + 11);
-        const int E = getS16(s5 + 15), D = getS16(s5 + 17);
+        float R = getF32(s5 + 11);
+        int E = getS16(s5 + 15);
+        const int D = getS16(s5 + 17);
+        if (geopot) {
+            // values / g0: reference value / g0, step 2^E / 8 (finer than
+            // 2^E / g0, and the range / g0 still fits in the same bits)
+            R = float(R / G0);
+            E -= 3;
+        }
         const int nbits = s5[19];
-        const double toInt = std::pow(10.0, D) / std::ldexp(1.0, E);
         const double maxX = nbits >= 32 ? 4294967295.0 : std::ldexp(1.0, nbits) - 1;
 
         Bytes bitmap, packed(5);
@@ -423,7 +460,6 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
             nValues++;
             if (nbits > 0) {
                 double x = std::floor((out[n] * std::pow(10.0, D) - R) / std::ldexp(1.0, E) + 0.5);
-                (void)toInt;
                 x = std::min(maxX, std::max(0.0, x));
                 pw.put(uint32_t(x), nbits);
             }
@@ -459,7 +495,13 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
         s5n[4] = 5;
         putU32(&s5n[5], uint32_t(nValues));
         putU16(&s5n[9], 0);
-        memcpy(&s5n[11], s5 + 11, 8);          // R, E, D unchanged
+        {
+            uint32_t ru;
+            memcpy(&ru, &R, 4);
+            putU32(&s5n[11], ru);
+            putU16(&s5n[15], E < 0 ? (0x8000u | uint32_t(-E)) : uint32_t(E));
+            memcpy(&s5n[17], s5 + 17, 2);      // D unchanged
+        }
         s5n[19] = uint8_t(nbits);
         s5n[20] = s5[20];
 
@@ -478,7 +520,9 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
         m.insert(m.end(), s.p[1], s.p[1] + s.len[1]);
         if (s.p[2]) m.insert(m.end(), s.p[2], s.p[2] + s.len[2]);
         m.insert(m.end(), s3.begin(), s3.end());
+        size_t s4pos = m.size();
         m.insert(m.end(), s.p[4], s.p[4] + s.len[4]);
+        if (geopot) m[s4pos + 10] = 5;         // geopotential height
         m.insert(m.end(), s5n.begin(), s5n.end());
         m.insert(m.end(), s6.begin(), s6.end());
         m.insert(m.end(), packed.begin(), packed.end());

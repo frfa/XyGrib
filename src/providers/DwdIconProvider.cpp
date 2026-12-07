@@ -11,6 +11,7 @@ XyGrib: meteorological GRIB file viewer
 
 DwdIconProvider::DwdIconProvider(QNetworkAccessManager *manager, QObject *parent)
     : AbstractGribProvider(manager, parent),
+      global(false),
       currentStepIndex(0),
       currentParamIndex(0),
       currentReply(nullptr),
@@ -68,6 +69,34 @@ QStringList DwdIconProvider::buildParamList()
     if (requestParams.cloud) params.append("clct");
     if (requestParams.GUSTsfc) params.append("vmax_10m");
     if (requestParams.snowDepth) params.append("h_snow");
+    if (requestParams.CAPEsfc) params.append("cape_ml");
+    if (requestParams.CINsfc) params.append("cin_ml");
+    if (requestParams.isotherm0) params.append("hzerocl");   // height of 0 deg C
+
+    // Pressure levels ("VAR@hPa"): geopotential (as geopotential height),
+    // temperature, relative humidity and wind for the altitude charts
+    const struct { bool on; int hpa; } alt[] = {
+        { requestParams.altitudeData200, 200 }, { requestParams.altitudeData300, 300 },
+        { requestParams.altitudeData400, 400 }, { requestParams.altitudeData500, 500 },
+        { requestParams.altitudeData600, 600 }, { requestParams.altitudeData700, 700 },
+        { requestParams.altitudeData850, 850 }, { requestParams.altitudeData925, 925 } };
+    for (const auto &a : alt) {
+        if (!a.on) continue;
+        for (const char *v : { "fi", "t", "relhum", "u", "v" })
+            params.append(QString("%1@%2").arg(v).arg(a.hpa));
+    }
+
+    // Skew-T: temperature, humidity and wind on every level of the diagram
+    // that the model has, plus surface pressure, 2 m temperature and dew
+    // point (surface point of the sounding) and CAPE / CIN.
+    if (requestParams.skewTData) {
+        for (int hpa : skewTLevels(global))
+            for (const char *v : { "t", "relhum", "u", "v" })
+                params.append(QString("%1@%2").arg(v).arg(hpa));
+        for (const char *v : { "ps", "t_2m", "td_2m", "cape_ml", "cin_ml" })
+            params.append(v);
+    }
+    params.removeDuplicates();
 
     if (params.isEmpty()) {
         params.append("pmsl");
@@ -85,21 +114,30 @@ void DwdIconProvider::startDownload(const GribRequestParams &params)
     currentStepIndex = 0;
     currentParamIndex = 0;
 
-    // Only ICON-EU is downloaded directly from DWD (native grid interpolated
-    // onto its former 0.0625 deg regular grid, see IconRegridder).
-    if (requestParams.atmModel == "ICON") {
-        emit signalGribLoadError(tr(
-            "Direct download of DWD ICON Global is not supported.\n\n"
-            "Please select 'ICON-EU' instead for European coverage."));
+    // Native grid interpolated onto DWD's former regular grids (IconRegridder)
+    global = (requestParams.atmModel == "ICON");
+    bool inside = global
+        ? regridder.setTarget(IconRegridder::GL_LAT0, IconRegridder::GL_LON0,
+                              IconRegridder::GL_D, IconRegridder::GL_D,
+                              IconRegridder::GL_NJ, IconRegridder::GL_NI,
+                              params.x0, params.x1, params.y0, params.y1)
+        : regridder.setTarget(IconRegridder::EU_LAT0, IconRegridder::EU_LON0,
+                              IconRegridder::EU_D, IconRegridder::EU_D,
+                              IconRegridder::EU_NJ, IconRegridder::EU_NI,
+                              params.x0, params.x1, params.y0, params.y1);
+    if (!inside) {
+        emit signalGribLoadError(global
+            ? tr("Invalid area for DWD ICON.")
+            : tr("The selected area is outside the ICON-EU domain "
+                 "(23.5W - 62.5E, 29.5N - 70.5N)."));
         return;
     }
-
-    if (!regridder.setTarget(IconRegridder::EU_LAT0, IconRegridder::EU_LON0,
-                             IconRegridder::EU_D, IconRegridder::EU_D,
-                             IconRegridder::EU_NJ, IconRegridder::EU_NI,
-                             params.x0, params.x1, params.y0, params.y1)) {
-        emit signalGribLoadError(tr("The selected area is outside the ICON-EU domain "
-                                    "(23.5W - 62.5E, 29.5N - 70.5N)."));
+    forecastHours = requestParams.forecastHours.isEmpty()
+                    ? forecastHoursFor(requestParams.days, requestParams.interval, global)
+                    : requestParams.forecastHours;
+    if (forecastHours.isEmpty()) {
+        emit signalGribLoadError(tr("No forecast step of DWD %1 matches the request.")
+                                 .arg(modelName()));
         return;
     }
 
@@ -111,8 +149,8 @@ void DwdIconProvider::startDownload(const GribRequestParams &params)
         return;
     }
 
-    // ICON-EU runs every 3 hours: 00, 03, 06, 09, 12, 15, 18, 21 UTC
-    // Files become available approximately 2-2.5 hours after the run time.
+    // ICON-EU runs every 3 hours (00, 03, ... 21 UTC), ICON every 6 hours
+    // (00, 06, 12, 18 UTC); files appear about 2-4 hours after the run time.
     if (params.cycle != "" && params.cycle.toLower() != "last") {
         cycleHour = params.cycle;
         if (cycleHour.length() == 1) cycleHour = "0" + cycleHour;
@@ -126,24 +164,24 @@ void DwdIconProvider::startDownload(const GribRequestParams &params)
         buildForecastHoursAndStart();
     } else {
         // Auto-detect: probe the server for the latest available run
-        emit signalGribSendMessage(tr("Detecting latest DWD ICON-EU cycle..."));
+        emit signalGribSendMessage(tr("Detecting latest DWD %1 cycle...").arg(modelName()));
         probeForLatestCycle();
     }
 }
 
 void DwdIconProvider::probeForLatestCycle()
 {
-    // ICON-EU is published approximately 2.5 hours after the run time.
     // Build a list of candidate (date, cycleHour) pairs, most recent first,
     // going back up to 2 days to cover all likely scenarios.
     QDateTime now = QDateTime::currentDateTimeUtc();
+    const int every = global ? 6 : 3;   // hours between runs
 
     probeCandidates.clear();
-    for (int i = 0; i < 20; i++) {
-        // Step back i * 3 hours from now
-        QDateTime t = now.addSecs((qint64)(-i) * 3 * 3600);
-        // Round down to nearest 3h boundary
-        int ch = (t.time().hour() / 3) * 3;
+    for (int i = 0; i < 48 / every + 1; i++) {
+        // Step back i runs from now
+        QDateTime t = now.addSecs((qint64)(-i) * every * 3600);
+        // Round down to the run before
+        int ch = (t.time().hour() / every) * every;
         QDateTime cycleTime = QDateTime(t.date(), QTime(ch, 0, 0), Qt::UTC);
         QString cDate = cycleTime.toString("yyyyMMdd");
         QString cHour = QString("%1").arg(ch, 2, 10, QChar('0'));
@@ -160,8 +198,9 @@ void DwdIconProvider::probeNextCandidate()
 {
     if (isAborted) return;
     if (probeCandidates.isEmpty()) {
-        emit signalGribLoadError(tr("Could not determine latest DWD ICON-EU cycle. "
-                                    "The DWD server may be updating. Please try again in a few minutes."));
+        emit signalGribLoadError(tr("Could not determine latest DWD %1 cycle with data up to +%2 h. "
+                                    "The DWD server may be updating. Please try again in a few minutes.")
+                                 .arg(modelName()).arg(forecastHours.last()));
         return;
     }
 
@@ -171,11 +210,13 @@ void DwdIconProvider::probeNextCandidate()
     QString probeDate = candidate.first;
     QString probeHour = candidate.second;
 
-    // Probe for PMSL hour 000 of this cycle
+    // Probe for PMSL at the last step needed: a run is published step by
+    // step, and the 06/18 UTC ICON runs end earlier than the 00/12 UTC ones.
     probing = candidate;
-    QString probeUrl = urlFor(probeDate, probeHour, "pmsl", 0);
+    QString probeUrl = urlFor(probeDate, probeHour, "pmsl", forecastHours.last(), global);
 
-    emit signalGribSendMessage(tr("Probing DWD ICON-EU %1z %2...").arg(probeHour).arg(probeDate));
+    emit signalGribSendMessage(tr("Probing DWD %1 %2z %3...")
+                               .arg(modelName()).arg(probeHour).arg(probeDate));
 
     QNetworkRequest request = Util::makeNetworkRequest(probeUrl);
     // Use HEAD request to avoid downloading the full file
@@ -206,14 +247,10 @@ void DwdIconProvider::slotProbeFinished()
 
 void DwdIconProvider::buildForecastHoursAndStart()
 {
-    forecastHours = requestParams.forecastHours.isEmpty()
-                    ? forecastHoursFor(requestParams.days, requestParams.interval)
-                    : requestParams.forecastHours;
-
     requestedParams = buildParamList();
 
-    emit signalGribSendMessage(tr("Starting DWD ICON-EU download (%1z cycle, %2)...")
-                                   .arg(cycleHour).arg(cycleDate));
+    emit signalGribSendMessage(tr("Starting DWD %1 download (%2z cycle, %3)...")
+                                   .arg(modelName()).arg(cycleHour).arg(cycleDate));
     emit signalGribStartLoadData();
 
     clatMsg.clear();
@@ -226,8 +263,8 @@ void DwdIconProvider::fetchGrid()
 {
     if (isAborted) return;
     QString param = clatMsg.isEmpty() ? "clat" : "clon";
-    emit signalGribSendMessage(tr("Fetching DWD ICON-EU grid (%1)...").arg(param.toUpper()));
-    QNetworkRequest request = Util::makeNetworkRequest(urlFor(cycleDate, cycleHour, param, 0));
+    emit signalGribSendMessage(tr("Fetching DWD %1 grid (%2)...").arg(modelName()).arg(param.toUpper()));
+    QNetworkRequest request = Util::makeNetworkRequest(urlFor(cycleDate, cycleHour, param, 0, global));
     if (gridReply) gridReply->deleteLater();
     gridReply = networkManager->get(request);
     connect(gridReply, SIGNAL(finished()), this, SLOT(slotGridFinished()));
@@ -243,7 +280,7 @@ void DwdIconProvider::slotGridFinished()
     gridReply = nullptr;
 
     if (!ok || body.isEmpty()) {
-        emit signalGribLoadError(tr("Could not download the DWD ICON-EU grid: %1").arg(errText));
+        emit signalGribLoadError(tr("Could not download the DWD %1 grid: %2").arg(modelName()).arg(errText));
         return;
     }
     if (clatMsg.isEmpty()) {
@@ -253,7 +290,7 @@ void DwdIconProvider::slotGridFinished()
     }
     QString err;
     if (!regridder.setGrid(clatMsg, body, &err)) {
-        emit signalGribLoadError(tr("Invalid DWD ICON-EU grid (%1).").arg(err));
+        emit signalGribLoadError(tr("Invalid DWD %1 grid (%2).").arg(modelName()).arg(err));
         return;
     }
     clatMsg.clear();
@@ -266,13 +303,15 @@ void DwdIconProvider::processNextFile()
 
     if (currentStepIndex >= forecastHours.size()) {
         if (accumulatedGribData.isEmpty()) {
-            emit signalGribLoadError(tr("No DWD ICON-EU data could be downloaded. "
-                                        "Check selected cycle/date or try again later."));
+            emit signalGribLoadError(tr("No DWD %1 data could be downloaded. "
+                                        "Check selected cycle/date or try again later.").arg(modelName()));
             return;
         }
 
-        QString outFileName = QString("icon-eu_%1_%2z.grb2").arg(cycleDate).arg(cycleHour);
-        emit signalGribSendMessage(tr("ICON-EU download complete: %1 KB").arg(accumulatedGribData.size() / 1024));
+        QString outFileName = QString("%1_%2_%3z.grb2").arg(global ? "icon" : "icon-eu")
+                                  .arg(cycleDate).arg(cycleHour);
+        emit signalGribSendMessage(tr("%1 download complete: %2 KB").arg(modelName())
+                                   .arg(accumulatedGribData.size() / 1024));
         // Already limited to the area by the regridder
         emit signalGribDataReceived(&accumulatedGribData, outFileName);
         return;
@@ -288,13 +327,14 @@ void DwdIconProvider::processNextFile()
     int hour = forecastHours[currentStepIndex];
     QString param = requestedParams[currentParamIndex];
 
-    // ICON-EU: always regular-lat-lon
-    QString paramUpper = param.toUpper();
-    QString urlStr = urlFor(cycleDate, cycleHour, param, hour);
+    QString paramUpper = param.toUpper().replace('@', ' ');
+    if (param.contains('@')) paramUpper += " hPa";
+    QString urlStr = urlFor(cycleDate, cycleHour, param, hour, global);
 
     int totalFiles = forecastHours.size() * requestedParams.size();
     int currentFileNum = currentStepIndex * requestedParams.size() + currentParamIndex + 1;
-    emit signalGribSendMessage(tr("Fetching DWD ICON-EU [%1/%2] +%3h %4...")
+    emit signalGribSendMessage(tr("Fetching DWD %1 [%2/%3] +%4h %5...")
+                                   .arg(modelName())
                                    .arg(currentFileNum)
                                    .arg(totalFiles)
                                    .arg(hour)
@@ -328,7 +368,7 @@ void DwdIconProvider::slotFileFinished()
             int httpCode = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             // 404 at hour=0 is unusual; for later hours it can mean the step doesn't exist
             if (httpCode != 404) {
-                fprintf(stderr, "[DWD ICON-EU Warning] %s returned HTTP %d (%s)\n",
+                fprintf(stderr, "[DWD ICON Warning] %s returned HTTP %d (%s)\n",
                         qPrintable(currentReply->url().toString()),
                         httpCode,
                         qPrintable(currentReply->errorString()));
@@ -342,39 +382,53 @@ void DwdIconProvider::slotFileFinished()
     processNextFile();
 }
 
-QVector<int> DwdIconProvider::forecastHoursFor(int days, int interval)
+QVector<int> DwdIconProvider::forecastHoursFor(int days, int interval, bool global)
 {
+    // Hourly steps up to +78 h, 3-hourly beyond, up to +120 h (ICON-EU) or
+    // +180 h (ICON, 00/12 UTC runs). Beyond +78 h an interval of 1 h
+    // gives the 3-hourly steps.
     QVector<int> hours;
-    int maxHours = days * 24;
-    // ICON-EU provides hourly steps up to +78h, 3-hourly beyond
-    int stepInt = interval > 0 ? interval : 1;
-    for (int h = 0; h <= maxHours && h <= 78; h += stepInt) {
-        hours.append(h);
-    }
-    // If interval allows and we want beyond 78h, ICON-EU only goes to 120h at 3h steps
-    if (maxHours > 78 && stepInt <= 3) {
-        for (int h = 81; h <= qMin(maxHours, 120); h += 3) {
-            if (!hours.contains(h)) hours.append(h);
-        }
+    const int last = qMin(days * 24, global ? 180 : 120);
+    const int step = interval > 0 ? interval : 1;
+    for (int h = 0; h <= last; h++) {
+        int every = (h <= 78) ? step : qMax(step, 3);
+        if (h % every == 0 && (h <= 78 || h % 3 == 0))
+            hours.append(h);
     }
     return hours;
 }
 
 QString DwdIconProvider::urlFor(const QString &cycleDate, const QString &cycleHour,
-                                const QString &param, int hour)
+                                const QString &param, int hour, bool global)
 {
     // DWD ended the regular lat/lon tree (/weather/nwp/icon-eu/grib/...)
     // after the 2026-12-03 03 UTC run. The run time is written with an
     // encoded ':' (%3A), so the URL is built without QString::arg().
+    // "VAR@hPa" is a pressure level: .../p/VAR/lvt1/100/lv1/<Pa>/r/...
+    QString var = param.section('@', 0, 0).toUpper();
+    QString level;
+    if (param.contains('@'))
+        level = QString("lvt1/100/lv1/%1/").arg(param.section('@', 1).toInt() * 100);
     QString run = QDate::fromString(cycleDate, "yyyyMMdd").toString("yyyy-MM-dd")
                   + "T" + cycleHour + "%3A00";
     QString step = QString("PT%1H00M").arg(hour, 3, 10, QChar('0'));
-    return "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/" + param.toUpper()
-           + "/r/" + run + "/s/" + step + ".grib2";
+    return QString("https://opendata.dwd.de/weather/nwp/v1/m/")
+           + (global ? "icon" : "icon-eu") + "/p/" + var + "/"
+           + level + "r/" + run + "/s/" + step + ".grib2";
+}
+
+QVector<int> DwdIconProvider::skewTLevels(bool global)
+{
+    // Levels of the Skew-T diagram (SkewT::initFromGriddedReader) that the
+    // model publishes (v1 tree, December 2026)
+    if (global)
+        return { 1000, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300, 200, 100 };
+    return { 1000, 950, 925, 900, 875, 850, 825, 800, 775, 700, 600, 500, 400, 300, 200, 100 };
 }
 
 qint64 DwdIconProvider::bytesPerStep(bool pressure, bool wind, bool temp, bool humid,
-                                     bool rain, bool cloud, bool gust, bool snowDepth)
+                                     bool rain, bool cloud, bool gust, bool snowDepth,
+                                     int extraFields)
 {
     // GRIB2 bytes per field and step in the saved file for the whole
     // ICON-EU domain: 1377x657 points at 16 bits (simple packing after
@@ -383,9 +437,10 @@ qint64 DwdIconProvider::bytesPerStep(bool pressure, bool wind, bool temp, bool h
     const qint64 F = 1809600;
     const qint64 PMSL = F, U_10M = F, V_10M = F, T_2M = F, RELHUM_2M = F,
                  TOT_PREC = F, CLCT = F, VMAX_10M = F, H_SNOW = F;
-    if (!(pressure || wind || temp || humid || rain || cloud || gust || snowDepth))
+    if (!(pressure || wind || temp || humid || rain || cloud || gust || snowDepth)
+            && extraFields == 0)
         return PMSL + U_10M + V_10M;    // default set of buildParamList()
-    qint64 n = 0;
+    qint64 n = qint64(extraFields) * F;
     if (pressure)  n += PMSL;
     if (wind)      n += U_10M + V_10M;
     if (temp)      n += T_2M;
@@ -422,6 +477,6 @@ QByteArray DwdIconProvider::decompressBz2(const QByteArray &compressedData)
         return uncompressed;
     }
 
-    fprintf(stderr, "[DWD ICON-EU Error] bzip2 decompression failed, error code %d\n", ret);
+    fprintf(stderr, "[DWD ICON Error] bzip2 decompression failed, error code %d\n", ret);
     return QByteArray();
 }

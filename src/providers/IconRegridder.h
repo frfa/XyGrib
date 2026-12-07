@@ -22,6 +22,9 @@
 // section 3 (template 3.0, scanning mode 64) and simple packing (5.0) with
 // the reference value, scale factors and bits per value of the native
 // message, so the precision is the one DWD chose.
+//
+// Geopotential (DWD's FI, m2/s2) is written as geopotential height (gpm,
+// FI / 9.80665), which is what XyGrib reads for altitude charts.
 class IconRegridder
 {
 public:
@@ -49,6 +52,10 @@ public:
     // ICON-EU domain of the former regular files (0.0625 deg, 1377 x 657).
     static const double EU_LAT0, EU_LON0, EU_D;
     static const int EU_NJ, EU_NI;
+    // Global grid for ICON (0.125 deg as DWD's former regular files,
+    // 2880 x 1441). A grid that spans 360 degrees wraps in longitude.
+    static const double GL_LAT0, GL_LON0, GL_D;
+    static const int GL_NJ, GL_NI;
 
     // Decodes the values of one GRIB2 message (simple or CCSDS packing,
     // optional bitmap; NaN where missing). Returns false if unsupported.
@@ -60,7 +67,7 @@ private:
 
     int nCells;
     std::vector<double> cx, cy, cz;       // unit vectors of the cell centres
-    std::vector<double> clat, clon;       // degrees
+    std::vector<float> clat, clon;        // degrees (search buckets only)
 
     double tLat0, tLon0, tDlat, tDlon;    // first node of the target
     int tNi, tNj;
