@@ -183,7 +183,10 @@ void  GribRecord::translateDataType ()
     //----------------------------------------------
     // DWD ICON Global and ICON-EU Nest
     //----------------------------------------------
-    else if (idCenter==78 && idGrid==255 )
+    // (by model number: files regridded by XyGrib from DWD's native grid,
+    // see IconRegridder, do not carry idGrid 255; this also leaves EWAM
+    // and GWAM below reachable)
+    else if (idCenter==78 && (idModel==1 || idModel==2))
     {
         if ( (getDataType()==GRB_CLOUD_TOT)
             && getLevelType()==LV_GND_SURF
@@ -191,7 +194,7 @@ void  GribRecord::translateDataType ()
                 levelType  = LV_ATMOS_ALL;
                 levelValue = 0;
         }
-        if ( (getDataType()==GRB_CAPE)
+        if ( (getDataType()==GRB_CAPE || getDataType()==GRB_CIN)
              && getLevelType()==LV_PRIVATE) {
             levelType = LV_GND_SURF;        // is actually ML multi-layer type data
         }

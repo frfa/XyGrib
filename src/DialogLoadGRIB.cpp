@@ -168,11 +168,20 @@ void DialogLoadGRIB::slotAltitude_All ()
 	chkAltitude925->setChecked (check);
 }
 //-------------------------------------------------------------------------------
+// Direct DWD ICON / ICON-EU download (DwdIconProvider): the Skew-T data and
+// the altitude levels are sets of fields that can be combined; with the
+// legacy proxy server they exclude each other.
+static bool skewTCombinable(const QString &model)
+{
+    return (model == "ICON" || model == "ICON-EU")
+           && !Util::getSetting("useLegacyProxyServer", false).toBool();
+}
+
 void DialogLoadGRIB::slotAltSelections()
 // individual altitude selection boxes need to be mutually exclusive
-// with skewt selection box
+// with skewt selection box (except for direct DWD ICON downloads)
 {
-     if ( chkAltitude200->isChecked()
+     if (!skewTCombinable(cbModel->currentText()) && ( chkAltitude200->isChecked()
           || chkAltitude300->isChecked()
           || chkAltitude400->isChecked()
           || chkAltitude500->isChecked()
@@ -180,7 +189,7 @@ void DialogLoadGRIB::slotAltSelections()
           || chkAltitude700->isChecked()
           || chkAltitude850->isChecked()
           || chkAltitude925->isChecked()
-             )
+             ))
     {
         chkAltitude_SkewT->setChecked(false);
     }
@@ -189,9 +198,9 @@ void DialogLoadGRIB::slotAltSelections()
 }
 void DialogLoadGRIB::slotAltSkew()
 // individual altitude selection boxes need to be mutually exclusive
-// with skewt selection box
+// with skewt selection box (except for direct DWD ICON downloads)
 {
-    if (chkAltitude_SkewT->isChecked())
+    if (chkAltitude_SkewT->isChecked() && !skewTCombinable(cbModel->currentText()))
     {
         chkAltitude200->setChecked(false);
         chkAltitude300->setChecked(false);
@@ -570,6 +579,38 @@ void DialogLoadGRIB::slotAtmModelSettings()
         chkAltitude600->setEnabled(false); chkAltitude600->setChecked(false);
         chkAltitude925->setEnabled(false); chkAltitude925->setChecked(false);
 
+        // Straight from DWD (DwdIconProvider): native grid interpolated onto
+        // 0.125 deg, hourly up to +78 h then 3-hourly up to +180 h, runs
+        // every 6 hours, all pressure levels, CIN.
+        if (!Util::getSetting("useLegacyProxyServer", false).toBool())
+        {
+            cbResolution->clear();
+            cbResolution->addItem("0.125");
+            cbDays->clear();
+            cbDays->addItems(QStringList()<< "1"<<"2"<<"3"<<"4"<<"5"<<"6"<<"7");
+            ind = Util::getSetting("downloadIndNbDays", 6).toInt();
+            ind = Util::inRange(ind, 0, cbDays->count()-1);
+            cbDays->setCurrentIndex(ind);
+            cbInterval->clear();
+            cbInterval->addItems(QStringList()<<"1"<<"3"<<"6"<<"12");
+            ind = Util::getSetting("downloadIndInterval", 0).toInt();
+            if (ind == 24) ind = 1;
+            ind = Util::inRange(ind, 0, cbInterval->count()-1);
+            cbInterval->setCurrentIndex(ind);
+            ind = 0;
+            cbRunCycle->clear();
+            cbRunCycle->insertItem (ind++, tr("Last"), "last");
+            cbRunCycle->insertItem (ind++, tr("0 hr"), "00");
+            cbRunCycle->insertItem (ind++, tr("6 hr"), "06");
+            cbRunCycle->insertItem (ind++, tr("12 hr"), "12");
+            cbRunCycle->insertItem (ind++, tr("18 hr"), "18");
+
+            chkCINsfc->setEnabled(true);
+            chkAltitude200->setEnabled(true);
+            chkAltitude400->setEnabled(true);
+            chkAltitude600->setEnabled(true);
+            chkAltitude925->setEnabled(true);
+        }
     }
     else if (amod == "Arpege")
     {
@@ -876,27 +917,30 @@ void DialogLoadGRIB::slotAtmModelSettings()
 
         chkAltitude_All->setEnabled(true);
         chkAltitude_SkewT->setEnabled(true);
+        chkCINsfc->setEnabled(true);
 
         // deactivate unvalid parameters
         chkSnowCateg->setEnabled(false); chkSnowCateg->setChecked(false);
         chkFrzRainCateg->setEnabled(false); chkFrzRainCateg->setChecked(false);
-        chkIsotherm0->setEnabled(false); chkIsotherm0->setChecked(false);
-        chkCINsfc->setEnabled(false); chkCINsfc->setChecked(false);
         chkReflectivity->setEnabled(false); chkReflectivity->setChecked(false);
 
-        chkAltitude200->setEnabled(false); chkAltitude200->setChecked(false);
-        chkAltitude300->setEnabled(false); chkAltitude300->setChecked(false);
-        chkAltitude400->setEnabled(false); chkAltitude400->setChecked(false);
-        chkAltitude500->setEnabled(false); chkAltitude500->setChecked(false);
-        chkAltitude600->setEnabled(false); chkAltitude600->setChecked(false);
-        chkAltitude700->setEnabled(false); chkAltitude700->setChecked(false);
-        chkAltitude850->setEnabled(false); chkAltitude850->setChecked(false);
-        chkAltitude925->setEnabled(false); chkAltitude925->setChecked(false);
-
-        chkAltitude_All->setEnabled(false); chkAltitude_All->setChecked(false);
-        chkAltitude_SkewT->setEnabled(false); chkAltitude_SkewT->setChecked(false);
-
-
+        // Pressure levels, Skew-T, CIN and the 0 deg C isotherm come from
+        // DWD's open data (DwdIconProvider), not from the legacy proxy server
+        if (Util::getSetting("useLegacyProxyServer", false).toBool())
+        {
+            chkIsotherm0->setEnabled(false); chkIsotherm0->setChecked(false);
+            chkCINsfc->setEnabled(false); chkCINsfc->setChecked(false);
+            for (QCheckBox *c : { chkAltitude200, chkAltitude300, chkAltitude400, chkAltitude500,
+                                  chkAltitude600, chkAltitude700, chkAltitude850, chkAltitude925,
+                                  chkAltitude_All, chkAltitude_SkewT }) {
+                c->setEnabled(false);
+                c->setChecked(false);
+            }
+        }
+        else
+        {
+            chkIsotherm0->setEnabled(true);
+        }
     }
     else if (amod == "Arpege-EU")
     {
@@ -1323,6 +1367,10 @@ void DialogLoadGRIB::slotParameterUpdated ()
     {
         if (atmosphericModel == "GFS") nbskewt = 70;
         if (atmosphericModel == "ICON") nbskewt = 26;
+        // straight from DWD: T, RH, U, V per level + 5 surface fields
+        if (atmosphericModel == "ICON-EU" || (atmosphericModel == "ICON"
+                && !Util::getSetting("useLegacyProxyServer", false).toBool()))
+            nbskewt = DwdIconProvider::skewTLevels(atmosphericModel == "ICON").size() * 4 + 5;
         if (atmosphericModel == "Arpege") nbskewt = 66;
         estimate += nbrec*nbskewt*(head+(nbits*npts)/8+2 );
     }
@@ -1393,6 +1441,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
     bool dwdCombo = comboModels
                     && (chkWaveSig->isChecked() || chkWaveSwell->isChecked()
                         || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
+    // ICON-EU alone or ICON, straight from DWD (DwdIconProvider)
+    bool iconGlobal = atmosphericModel == "ICON";
+    bool iconDirect = noProxy && (atmosphericModel == "ICON-EU" || iconGlobal) && !dwdCombo;
     if (dwdDirect)
     {
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
@@ -1406,12 +1457,36 @@ void DialogLoadGRIB::slotParameterUpdated ()
         // Both models are downloaded as whole files (ICON-EU European domain,
         // GWAM global), for the forecast steps common to the two of them.
         qint64 steps = DwdComboProvider::commonHours(waveModel, days, interval).size();
+        // ICON-EU fields beyond the surface set: CAPE, CIN, pressure levels
+        int extraFields = (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + (isotherm0 ? 1 : 0)
+                          + nbalt * (nbskewt > 0 ? 1 : 5) + nbskewt;
         qint64 perStep = DwdIconProvider::bytesPerStep(pressure, wind, temp, humid,
-                                                       rain, cloud, GUSTsfc, snowDepth)
+                                                       rain, cloud, GUSTsfc, snowDepth,
+                                                       extraFields)
                        + DwdWaveProvider::bytesPerStep(waveModel,
                             chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
                             chkWaveWind->isChecked(), chkWaveTotal->isChecked(), false);
         estimate = (int) qMin<qint64>(steps * perStep, 2000000000LL);
+    }
+    else if (iconDirect)
+    {
+        // Every field is regridded to 0.0625 deg (ICON-EU) or 0.125 deg (ICON)
+        // over the area (plus one node each side) at 16 bits per point; no
+        // land or packing reduction.
+        double d = iconGlobal ? 0.125 : 0.0625;
+        double dx = qMin(fabs(xmax - xmin), iconGlobal ? 360.0 : 86.0);
+        double dy = qMin(fabs(ymax - ymin), iconGlobal ? 180.0 : 41.0);
+        qint64 nodes = qint64(ceil(dx / d) + 3) * qint64(ceil(dy / d) + 3);
+        int nFields = (pressure ? 1 : 0) + (wind ? 2 : 0) + (temp ? 1 : 0) + (humid ? 1 : 0)
+                    + (rain ? 1 : 0) + (cloud ? 1 : 0) + (GUSTsfc ? 1 : 0) + (snowDepth ? 1 : 0)
+                    + (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + (isotherm0 ? 1 : 0)
+                    // with Skew-T, an altitude level adds only its
+                    // geopotential (T, RH, U, V are in the Skew-T set)
+                    + nbalt * (nbskewt > 0 ? 1 : 5) + nbskewt;
+        if (nFields == 0) nFields = 3;    // default set of the provider
+        qint64 steps = DwdIconProvider::forecastHoursFor(days, interval, iconGlobal).size();
+        qint64 bytes = steps * nFields * (nodes * 2 + 200);
+        estimate = (int) qMin<qint64>(bytes, 2000000000LL);
     }
     else
     {
@@ -1453,9 +1528,11 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // fetched straight from DWD (there is no intermediate server to protect),
     // so their cap is 100 MB, above the largest case tested (GWAM, 1 day, all
     // wave parameters including total waves: about 93 MB).
-    // Same 100 MB cap for ICON-EU + GWAM/EWAM (DwdComboProvider).
-    const double maxKB = (dwdDirect || dwdCombo) ? 102400 : 51200;
-    if (dwdDirect || dwdCombo)
+    // Same 100 MB cap for ICON-EU + GWAM/EWAM (DwdComboProvider) and for
+    // ICON-EU or ICON alone (DwdIconProvider, also straight from DWD;
+    // pressure levels and Skew-T data make bigger files).
+    const double maxKB = (dwdDirect || dwdCombo || iconDirect) ? 102400 : 51200;
+    if (dwdDirect || dwdCombo || iconDirect)
         sizeMsg.replace("50 MB", "100 MB");
     slotGribMessage(sizeMsg);
 

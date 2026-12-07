@@ -32,6 +32,7 @@ providers/DwdIconProvider.h
 providers/DwdWaveProvider.h
 providers/DwdComboProvider.h
 providers/GribCropper.h
+providers/IconRegridder.h
 providers/EcmwfProvider.h
 providers/MeteoFranceProvider.h
 providers/LegacyProxyProvider.h
@@ -90,6 +91,7 @@ providers/DwdIconProvider.cpp
 providers/DwdWaveProvider.cpp
 providers/DwdComboProvider.cpp
 providers/GribCropper.cpp
+providers/IconRegridder.cpp
 providers/EcmwfProvider.cpp
 providers/MeteoFranceProvider.cpp
 providers/LegacyProxyProvider.cpp
