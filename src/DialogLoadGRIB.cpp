@@ -168,11 +168,20 @@ void DialogLoadGRIB::slotAltitude_All ()
 	chkAltitude925->setChecked (check);
 }
 //-------------------------------------------------------------------------------
+// Direct DWD ICON / ICON-EU download (DwdIconProvider): the Skew-T data and
+// the altitude levels are sets of fields that can be combined; with the
+// legacy proxy server they exclude each other.
+static bool skewTCombinable(const QString &model)
+{
+    return (model == "ICON" || model == "ICON-EU")
+           && !Util::getSetting("useLegacyProxyServer", false).toBool();
+}
+
 void DialogLoadGRIB::slotAltSelections()
 // individual altitude selection boxes need to be mutually exclusive
-// with skewt selection box
+// with skewt selection box (except for direct DWD ICON downloads)
 {
-     if ( chkAltitude200->isChecked()
+     if (!skewTCombinable(cbModel->currentText()) && ( chkAltitude200->isChecked()
           || chkAltitude300->isChecked()
           || chkAltitude400->isChecked()
           || chkAltitude500->isChecked()
@@ -180,7 +189,7 @@ void DialogLoadGRIB::slotAltSelections()
           || chkAltitude700->isChecked()
           || chkAltitude850->isChecked()
           || chkAltitude925->isChecked()
-             )
+             ))
     {
         chkAltitude_SkewT->setChecked(false);
     }
@@ -189,9 +198,9 @@ void DialogLoadGRIB::slotAltSelections()
 }
 void DialogLoadGRIB::slotAltSkew()
 // individual altitude selection boxes need to be mutually exclusive
-// with skewt selection box
+// with skewt selection box (except for direct DWD ICON downloads)
 {
-    if (chkAltitude_SkewT->isChecked())
+    if (chkAltitude_SkewT->isChecked() && !skewTCombinable(cbModel->currentText()))
     {
         chkAltitude200->setChecked(false);
         chkAltitude300->setChecked(false);
@@ -1449,7 +1458,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
         // GWAM global), for the forecast steps common to the two of them.
         qint64 steps = DwdComboProvider::commonHours(waveModel, days, interval).size();
         // ICON-EU fields beyond the surface set: CAPE, CIN, pressure levels
-        int extraFields = (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + nbalt * 5 + nbskewt;
+        int extraFields = (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + (isotherm0 ? 1 : 0)
+                          + nbalt * (nbskewt > 0 ? 1 : 5) + nbskewt;
         qint64 perStep = DwdIconProvider::bytesPerStep(pressure, wind, temp, humid,
                                                        rain, cloud, GUSTsfc, snowDepth,
                                                        extraFields)
@@ -1470,7 +1480,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
         int nFields = (pressure ? 1 : 0) + (wind ? 2 : 0) + (temp ? 1 : 0) + (humid ? 1 : 0)
                     + (rain ? 1 : 0) + (cloud ? 1 : 0) + (GUSTsfc ? 1 : 0) + (snowDepth ? 1 : 0)
                     + (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + (isotherm0 ? 1 : 0)
-                    + nbalt * 5 + nbskewt;
+                    // with Skew-T, an altitude level adds only its
+                    // geopotential (T, RH, U, V are in the Skew-T set)
+                    + nbalt * (nbskewt > 0 ? 1 : 5) + nbskewt;
         if (nFields == 0) nFields = 3;    // default set of the provider
         qint64 steps = DwdIconProvider::forecastHoursFor(days, interval, iconGlobal).size();
         qint64 bytes = steps * nFields * (nodes * 2 + 200);
