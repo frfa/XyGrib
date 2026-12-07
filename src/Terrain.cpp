@@ -1024,12 +1024,14 @@ void Terrain::mouseMoveEvent (QMouseEvent * e)
     if (isDraggingMapEnCours)
     {
 		// TODO use  tiles to drag map
-		double x0, y0, x1, y1;
-		int mx = lastMouseX-e->x();
-		int my = lastMouseY-e->y();
-		proj->screen2map (mx, my,  &x0, &y0);
-		proj->screen2map (mx+width(), my+height(),  &x1, &y1);
-		proj->setVisibleArea (x0,y0, x1,y1);
+		// Keep the map point that was under the cursor under the cursor.
+		// Pure translation at constant scale: works for every projection.
+		// (Going through setVisibleArea() re-fitted the scale and, for
+		// libproj projections, anchored the mean latitude at mid-screen,
+		// which is wrong in Mercator and made the map drift north.)
+		double x, y;
+		proj->screen2map (lastMouseX, lastMouseY, &x, &y);
+		proj->setMapPointInScreen (x, y, e->x(), e->y());
 		setProjection (proj);
     }
     else if (isSelectionZoneEnCours)
