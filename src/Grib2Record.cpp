@@ -294,6 +294,16 @@ Grib2Record::Grib2Record (gribfield  *gfld, int id, int idCenter, time_t refDate
 	}
 #endif
 	//----------------------------------------
+	// ECMWF local parameters (see analyseProductType): precipitation in m,
+	// cloud cover 0-1; XyGrib uses mm (kg/m2) and %
+	//----------------------------------------
+	if (ok && idCenter == 98 && discipline == 0) {
+		if (paramcat == 1 && paramnumber == 193)
+			multiplyAllData (1000.0);
+		else if (paramcat == 6 && paramnumber == 192)
+			multiplyAllData (100.0);
+	}
+	//----------------------------------------
 	// end
 	//----------------------------------------
 	if (ok) {
@@ -447,6 +457,14 @@ void Grib2Record::analyseProductDefinitionTemplate (gribfield  *gfld)
 	paramcat = gfld->ipdtmpl[0];   // Parameter category (see Code table 4.1)
 	paramnumber = gfld->ipdtmpl[1];   //Parameter number (see Code table 4.2)
 	dataType = analyseProductType ();
+	if (idCenter == 98) {
+		// ECMWF: mean sea level pressure is 0-3-0 at level type 101, and
+		// total cloud cover is for the whole atmosphere
+		if (dataType == GRB_PRESSURE && levelType == LV_MSL)
+			dataType = GRB_PRESSURE_MSL;
+		if (dataType == GRB_CLOUD_TOT && levelType == LV_GND_SURF)
+			levelType = LV_ATMOS_ALL;
+	}
 	if (dataType == GRB_TYPE_NOT_DEFINED) {
 		ok = false;
 		return;
@@ -482,6 +500,12 @@ void Grib2Record::readAltitude (gribfield *gfld)
 	//-----------------------------------
 	levelValue = surfaceValue1;
 	if (surfaceType1==1) {
+		levelType = LV_GND_SURF;
+		levelValue = 0;
+	}
+	else if (surfaceType1==17 && idCenter==98) {
+		// ECMWF most unstable CAPE (mucape): departure level of the most
+		// unstable parcel; shown as XyGrib's surface CAPE
 		levelType = LV_GND_SURF;
 		levelValue = 0;
 	}
@@ -637,6 +661,21 @@ int Grib2Record::analyseProductType ()
     }
     if (discipline != 0)
 	    return GRB_TYPE_NOT_DEFINED;
+
+    // ECMWF (centre 98) encodes some parameters with its local numbers of
+    // table 4.2 (ecCodes localConcepts/ecmf): 0-1-193 total precipitation
+    // in m (accumulated) - the NCEP local number for freezing rain - and
+    // 0-6-192 total cloud cover as a fraction 0-1. 0-1-195 (convective
+    // precipitation), 0-1-198 (snowfall) and 0-1-254 (snow depth, m of water)
+    // would be read as other NCEP parameters. Units: see the constructor.
+    if (idCenter == 98) {
+        if (paramcat == 1 && paramnumber == 193)
+            return (pdtnum == 8 && timeRange == 4) ? GRB_PRECIP_TOT : GRB_TYPE_NOT_DEFINED;
+        if (paramcat == 6 && paramnumber == 192)
+            return GRB_CLOUD_TOT;
+        if (paramcat == 1 && (paramnumber == 195 || paramnumber == 198 || paramnumber == 254))
+            return GRB_TYPE_NOT_DEFINED;
+    }
 
     if (pdtnum==0 || pdtnum== 2  || pdtnum== 12 ) {
 		if (paramcat==0) {//TABLE 4.2-0-0

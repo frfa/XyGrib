@@ -432,8 +432,11 @@ void  GribRecord::translateDataType ()
 	//------------------------------------------
     // PredictWind EMCWF grib1 Also ECMWF public data grib2
     // contributed by did-g
+    // IFS open data in GRIB2: the generating process changes with each IFS
+    // cycle, so any ECMWF GRIB2 atmospheric model (not the wave model 114)
     //------------------------
-    else if (idCenter==98 && (idModel==148 || idModel==149) && idGrid==255)
+    else if ((idCenter==98 && (idModel==148 || idModel==149) && idGrid==255)
+             || (idCenter==98 && editionNumber==2 && idModel!=114))
     {
         dataCenterModel = ECMWF;
         if (getDataType()==GRB_CLOUD_TOT

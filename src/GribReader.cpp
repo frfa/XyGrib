@@ -857,6 +857,43 @@ void GribReader::computeMissingData ()
 	}
 	
 	//-----------------------------------------------------
+	// Relative humidity from temperature and dew point at 2 m
+	// (ECMWF open data has no 2 m humidity), inverse of dewpointHardy
+	//-----------------------------------------------------
+	if (   getNumberOfGribRecords (DataCode(GRB_HUMID_REL, LV_ABOV_GND, 2)) == 0
+	    && getNumberOfGribRecords (DataCode(GRB_DEWPOINT, LV_ABOV_GND, 2)) > 0
+	    && getNumberOfGribRecords (DataCode(GRB_TEMP, LV_ABOV_GND, 2)) > 0)
+	{
+		for (long date : setAllDates)
+		{
+			GribRecord *recTemp = getRecord (DataCode(GRB_TEMP,LV_ABOV_GND,2), date);
+			GribRecord *recDew  = getRecord (DataCode(GRB_DEWPOINT,LV_ABOV_GND,2), date);
+			if (recTemp == nullptr || recDew == nullptr
+			        || recTemp->getNi() != recDew->getNi() || recTemp->getNj() != recDew->getNj())
+				continue;
+			GribRecord *recHumidRel = new GribRecord(*recTemp);
+			recHumidRel->setDataType (GRB_HUMID_REL);
+			for (int i=0; i<recTemp->getNi(); i++)
+			{
+				for (int j=0; j<recTemp->getNj(); j++)
+				{
+					double t  = recTemp->getValue (i, j);
+					double td = recDew->getValue (i, j);
+					double rh = GRIB_NOTDEF;
+					if (GribDataIsDef(t) && GribDataIsDef(td)) {
+						t  -= 273.15;
+						td -= 273.15;
+						rh = 100.0 * exp (17.62*td/(243.12+td) - 17.62*t/(243.12+t));
+						if (rh > 100.0) rh = 100.0;
+					}
+					recHumidRel->setValue (i, j, rh);
+				}
+			}
+			storeRecordInMap (recHumidRel);
+		}
+	}
+
+	//-----------------------------------------------------
 	// Are dewpoint data in file ?
 	// If no, compute it with Magnus-Tetens formula, if possible.
 	//-----------------------------------------------------
