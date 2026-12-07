@@ -4,6 +4,7 @@ XyGrib: meteorological GRIB file viewer
 
 #include "DwdWaveProvider.h"
 #include "DwdIconProvider.h"
+#include "GribCropper.h"
 #include "Util.h"
 #include <cstdio>
 #include <QTimer>
@@ -315,5 +316,7 @@ void DwdWaveProvider::finishDownload()
     msg += tr(" - Source: Deutscher Wetterdienst, CC BY 4.0");
     emit signalGribReadProgress(1, 100, 100);
     emit signalGribSendMessage(msg);
+    accumulatedGribData = GribCropper::cropToArea(accumulatedGribData,
+            requestParams.x0, requestParams.x1, requestParams.y0, requestParams.y1);
     emit signalGribDataReceived(&accumulatedGribData, outFileName);
 }
