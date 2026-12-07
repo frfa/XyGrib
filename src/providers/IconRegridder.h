@@ -12,8 +12,12 @@
 // Since the 2026-12-03 06 UTC run, DWD publishes ICON-EU only on the native
 // grid (opendata.dwd.de/weather/nwp/v1/...); the regular lat/lon files that
 // XyGrib used to read are gone. The cell centres come from the CLAT and CLON
-// fields of the same tree. Each target node gets the inverse-distance
-// weighted mean (power 2, on the sphere) of its 4 nearest cell centres.
+// fields of the same tree. For smooth state fields (temperature, dew point,
+// relative humidity, wind components, pressure, geopotential) each target
+// node gets the inverse-distance weighted mean (power 2, on the sphere) of
+// its 4 nearest cell centres; every other field takes the nearest cell, so
+// gusts, precipitation, CAPE and the like keep the model's values and peaks.
+// DWD's "undefined" markers (CIN_ML -999.9, HZEROCL -999) become missing.
 // Nodes farther than 0.25 degrees from any cell (outside the model domain)
 // are missing.
 //

@@ -22,7 +22,7 @@ namespace {
 
 typedef std::vector<unsigned char> Bytes;
 
-const double DEG = M_PI / 180.0;
+const double DEG = 3.14159265358979323846 / 180.0;
 const double MAX_DIST_DEG = 0.25;   // farther from every cell: missing
 const double BUCKET_DEG = 0.25;     // size of the search buckets
 const int K = 4;                    // neighbours per node
@@ -413,16 +413,42 @@ QByteArray IconRegridder::regrid(const QByteArray &data) const
         // Geopotential (0-3-4, m2/s2, DWD's FI) becomes geopotential height
         // (0-3-5, gpm), the parameter XyGrib displays and plots.
         const unsigned char *s4 = s.p[4];
-        const bool geopot = msg[6] == 0 && s.len[4] >= 11 && s4[9] == 3 && s4[10] == 4;
+        const int disc = msg[6];
+        const int cat = s.len[4] >= 11 ? s4[9] : -1, num = s.len[4] >= 11 ? s4[10] : -1;
+        const bool geopot = disc == 0 && cat == 3 && num == 4;
         const double G0 = 9.80665;
         if (geopot)
             for (double &x : v) x /= G0;
+
+        // DWD's "undefined" markers: CIN_ML -999.9 (no CIN), HZEROCL -999
+        // (no 0 deg C level). Missing, never averaged with real values.
+        if (disc == 0 && ((cat == 7 && num == 7) || (cat == 3 && num == 6)))
+            for (double &x : v)
+                if (x <= -999.0) x = std::numeric_limits<double>::quiet_NaN();
+
+        // Smooth state fields (temperature, dew point, relative humidity,
+        // wind components, pressure, geopotential): inverse-distance mean of
+        // the 4 nearest cells. Every other field (gusts, precipitation,
+        // CAPE / CIN, cloud cover, snow, 0 deg C level ...): nearest cell,
+        // which keeps the model's own values and extremes (the mean lowers
+        // peaks by a few percent: gusts, precipitation, CAPE).
+        const bool smooth = disc == 0
+                && ((cat == 0 && (num == 0 || num == 6))
+                    || (cat == 1 && num == 1)
+                    || (cat == 2 && (num == 2 || num == 3))
+                    || (cat == 3 && (num == 0 || num == 1 || num == 4 || num == 5)));
 
         // Interpolation
         const size_t nNodes = size_t(tNi) * tNj;
         std::vector<double> out(nNodes, std::numeric_limits<double>::quiet_NaN());
         bool anyMissing = false;
         for (size_t n = 0; n < nNodes; n++) {
+            if (!smooth) {
+                int c = nbIdx[n * K];          // neighbours are sorted: nearest first
+                if (c >= 0 && !std::isnan(v[c])) out[n] = v[c];
+                else anyMissing = true;
+                continue;
+            }
             double sw = 0, sv = 0;
             for (int k = 0; k < K; k++) {
                 int c = nbIdx[n * K + k];

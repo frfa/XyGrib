@@ -911,12 +911,27 @@ void DialogLoadGRIB::slotAtmModelSettings()
         chkCINsfc->setEnabled(true);
 
         // deactivate unvalid parameters
-        // (pressure levels, Skew-T and CIN come from DWD's open data:
-        // DwdIconProvider)
         chkSnowCateg->setEnabled(false); chkSnowCateg->setChecked(false);
         chkFrzRainCateg->setEnabled(false); chkFrzRainCateg->setChecked(false);
-        chkIsotherm0->setEnabled(true);
         chkReflectivity->setEnabled(false); chkReflectivity->setChecked(false);
+
+        // Pressure levels, Skew-T, CIN and the 0 deg C isotherm come from
+        // DWD's open data (DwdIconProvider), not from the legacy proxy server
+        if (Util::getSetting("useLegacyProxyServer", false).toBool())
+        {
+            chkIsotherm0->setEnabled(false); chkIsotherm0->setChecked(false);
+            chkCINsfc->setEnabled(false); chkCINsfc->setChecked(false);
+            for (QCheckBox *c : { chkAltitude200, chkAltitude300, chkAltitude400, chkAltitude500,
+                                  chkAltitude600, chkAltitude700, chkAltitude850, chkAltitude925,
+                                  chkAltitude_All, chkAltitude_SkewT }) {
+                c->setEnabled(false);
+                c->setChecked(false);
+            }
+        }
+        else
+        {
+            chkIsotherm0->setEnabled(true);
+        }
     }
     else if (amod == "Arpege-EU")
     {
@@ -1419,7 +1434,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
                         || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
     // ICON-EU alone or ICON, straight from DWD (DwdIconProvider)
     bool iconGlobal = atmosphericModel == "ICON";
-    bool iconEuDirect = noProxy && (atmosphericModel == "ICON-EU" || iconGlobal) && !dwdCombo;
+    bool iconDirect = noProxy && (atmosphericModel == "ICON-EU" || iconGlobal) && !dwdCombo;
     if (dwdDirect)
     {
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
@@ -1443,7 +1458,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
                             chkWaveWind->isChecked(), chkWaveTotal->isChecked(), false);
         estimate = (int) qMin<qint64>(steps * perStep, 2000000000LL);
     }
-    else if (iconEuDirect)
+    else if (iconDirect)
     {
         // Every field is regridded to 0.0625 deg (ICON-EU) or 0.125 deg (ICON)
         // over the area (plus one node each side) at 16 bits per point; no
@@ -1502,10 +1517,10 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // so their cap is 100 MB, above the largest case tested (GWAM, 1 day, all
     // wave parameters including total waves: about 93 MB).
     // Same 100 MB cap for ICON-EU + GWAM/EWAM (DwdComboProvider) and for
-    // ICON-EU alone (DwdIconProvider, also straight from DWD; pressure levels
-    // and Skew-T data make bigger files).
-    const double maxKB = (dwdDirect || dwdCombo || iconEuDirect) ? 102400 : 51200;
-    if (dwdDirect || dwdCombo || iconEuDirect)
+    // ICON-EU or ICON alone (DwdIconProvider, also straight from DWD;
+    // pressure levels and Skew-T data make bigger files).
+    const double maxKB = (dwdDirect || dwdCombo || iconDirect) ? 102400 : 51200;
+    if (dwdDirect || dwdCombo || iconDirect)
         sizeMsg.replace("50 MB", "100 MB");
     slotGribMessage(sizeMsg);
 
