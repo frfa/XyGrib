@@ -14,6 +14,7 @@ DwdIconProvider::DwdIconProvider(QNetworkAccessManager *manager, QObject *parent
       global(false),
       currentStepIndex(0),
       currentParamIndex(0),
+      bytesDownloaded(0),
       currentReply(nullptr),
       probeReply(nullptr),
       gridReply(nullptr)
@@ -111,6 +112,7 @@ void DwdIconProvider::startDownload(const GribRequestParams &params)
     requestParams = params;
     isAborted = false;
     accumulatedGribData.clear();
+    bytesDownloaded = 0;
     currentStepIndex = 0;
     currentParamIndex = 0;
 
@@ -312,6 +314,7 @@ void DwdIconProvider::processNextFile()
                                   .arg(cycleDate).arg(cycleHour);
         emit signalGribSendMessage(tr("%1 download complete: %2 KB").arg(modelName())
                                    .arg(accumulatedGribData.size() / 1024));
+        emit signalGribReadProgress(1, 1, 1);
         // Already limited to the area by the regridder
         emit signalGribDataReceived(&accumulatedGribData, outFileName);
         return;
@@ -333,13 +336,15 @@ void DwdIconProvider::processNextFile()
 
     int totalFiles = forecastHours.size() * requestedParams.size();
     int currentFileNum = currentStepIndex * requestedParams.size() + currentParamIndex + 1;
-    emit signalGribSendMessage(tr("Fetching DWD %1 [%2/%3] +%4h %5...")
+    emit signalGribSendMessage(tr("Fetching DWD %1 [%2/%3] +%4h %5 (%6 MB)...")
                                    .arg(modelName())
                                    .arg(currentFileNum)
                                    .arg(totalFiles)
                                    .arg(hour)
-                                   .arg(paramUpper));
-    emit signalGribReadProgress(1, currentFileNum, totalFiles);
+                                   .arg(paramUpper)
+                                   .arg(bytesDownloaded / 1048576));
+    // files done / files to download
+    emit signalGribReadProgress(1, currentFileNum - 1, totalFiles);
 
     QNetworkRequest request = Util::makeNetworkRequest(urlStr);
     if (currentReply) {
@@ -356,14 +361,13 @@ void DwdIconProvider::slotFileFinished()
     if (currentReply) {
         if (currentReply->error() == QNetworkReply::NoError) {
             QByteArray body = currentReply->readAll();
+            bytesDownloaded += body.size();
             if (body.startsWith("BZh"))
                 body = decompressBz2(body);
             // native grid -> regular lat/lon grid of the area
             QByteArray regular = regridder.regrid(body);
-            if (!regular.isEmpty()) {
+            if (!regular.isEmpty())
                 accumulatedGribData.append(regular);
-                emit signalGribReadProgress(2, accumulatedGribData.size(), accumulatedGribData.size() + 1024);
-            }
         } else {
             int httpCode = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             // 404 at hour=0 is unusual; for later hours it can mean the step doesn't exist

@@ -70,6 +70,7 @@ private:
     QStringList requestedParams;
 
     QByteArray accumulatedGribData;
+    qint64 bytesDownloaded;   // native files, for the progress message
     QNetworkReply *currentReply;
     QNetworkReply *probeReply;
     QNetworkReply *gridReply;
