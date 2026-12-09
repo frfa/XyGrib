@@ -131,18 +131,30 @@ void Projection_libproj::map2screen(double x, double y, int *i, int *j) const
 		y = -90.0+1e-5;
 	if (y >= 90.0)
 		y = 90.0-1e-5;
+	// PROJ rejects longitudes beyond +-10 rad (573 deg) even with +over
+	// ("merc: Invalid longitude", and an error coordinate), which the map
+	// reaches when zoomed out (coastlines and grid drawn again 360 deg
+	// left and right). Project the same meridian within +-180 deg and, on
+	// the cylindrical projections, where x is a*lon (a = WGS84 semi-major
+	// axis), add the turns back; elsewhere lon+-360 is the same point.
+	double turns = 0;
+	if (x > 180.0 || x < -180.0) {
+		turns = floor ((x + 180.0) / 360.0);
+		x -= 360.0 * turns;
+	}
+	const double xturns = cylindrical ? turns * 2.0*M_PI*6378137.0 : 0.0;
 #ifdef ACCEPT_USE_OF_DEPRECATED_PROJ_API_H
 	data.v =  y * DEG_TO_RAD;
 	data.u =  x * DEG_TO_RAD;
 	res = pj_fwd(data, libProj);
-	*i =  (int) (W/2.0 + scale * (res.u/111319.0-CX) + 0.5);
+	*i =  (int) (W/2.0 + scale * ((res.u+xturns)/111319.0-CX) + 0.5);
 	*j =  (int) (H/2.0 - scale * (res.v/111319.0-CY) + 0.5);
 #else
 	// A bare "+proj=..." operation works in radians (unlike CRS-to-CRS
 	// transformations), so convert as the old pj_fwd() path did.
 	data = proj_coord(proj_torad(x), proj_torad(y), 0, 0);
 	res = proj_trans(libProj, PJ_FWD, data);
-	*i =  (int) (W/2.0 + scale * (res.uv.u/111319.0-CX) + 0.5);
+	*i =  (int) (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX) + 0.5);
 	*j =  (int) (H/2.0 - scale * (res.uv.v/111319.0-CY) + 0.5);
 #endif
 	//printf("PROJ   map2screen (%f %f) -> (%3d %3d)\n", x,y, *i,*j);
