@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DwdWaveProvider.h"
 #include "DwdIconProvider.h"
 #include "DwdComboProvider.h"
+#include "EcmwfProvider.h"
 
 DialogLoadGRIB *globalDial;
 
@@ -724,6 +725,41 @@ void DialogLoadGRIB::slotAtmModelSettings()
         chkIsotherm0->setEnabled(false); chkIsotherm0->setChecked(false);
         chkSnowDepth->setEnabled(false); chkSnowDepth->setChecked(false);
 
+        // Straight from ECMWF open data (EcmwfProvider): IFS at 0.25 or
+        // 0.1 deg, every 3 h to +144 h then every 6 h to +360 h, runs every
+        // 6 hours (06 and 18 UTC to +144 h), all pressure levels
+        if (!Util::getSetting("useLegacyProxyServer", false).toBool())
+        {
+            cbResolution->clear();
+            cbResolution->addItems(QStringList()<< "0.25" << "0.1");
+            cbResolution->setEnabled(true);
+            ind = Util::getSetting("downloadIndResolution", 0).toInt();
+            cbResolution->setCurrentIndex(Util::inRange(ind, 0, cbResolution->count()-1));
+            cbDays->clear();
+            cbDays->addItems(QStringList()<<"1"<<"2"<<"3"<<"4"<<"5"<<"6"<<"7"<<"8"
+                                          <<"9"<<"10"<<"11"<<"12"<<"13"<<"14"<<"15");
+            ind = Util::getSetting("downloadIndNbDays", 9).toInt();
+            cbDays->setCurrentIndex(Util::inRange(ind, 0, cbDays->count()-1));
+            cbInterval->clear();
+            cbInterval->addItems(QStringList()<<"3"<<"6"<<"12"<<"24");
+            cbInterval->setMinimumWidth (0);
+            ind = Util::getSetting("downloadIndInterval", 1).toInt();
+            cbInterval->setCurrentIndex(Util::inRange(ind, 0, cbInterval->count()-1));
+            ind = 0;
+            cbRunCycle->clear();
+            cbRunCycle->insertItem (ind++, tr("Last"), "last");
+            cbRunCycle->insertItem (ind++, tr("0 hr"), "00");
+            cbRunCycle->insertItem (ind++, tr("6 hr"), "06");
+            cbRunCycle->insertItem (ind++, tr("12 hr"), "12");
+            cbRunCycle->insertItem (ind++, tr("18 hr"), "18");
+
+            for (QCheckBox *c : { chkWind, chkGUSTsfc, chkPressure, chkTemp, chkCAPEsfc,
+                                  chkCloud, chkHumid, chkRain,
+                                  chkAltitude200, chkAltitude300, chkAltitude400, chkAltitude500,
+                                  chkAltitude600, chkAltitude700, chkAltitude850, chkAltitude925,
+                                  chkAltitude_All, chkAltitude_SkewT })
+                c->setEnabled(true);
+        }
     }
     else if (amod == "NAM CONUS")
     {
@@ -1445,6 +1481,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // ICON-EU alone or ICON, straight from DWD (DwdIconProvider)
     bool iconGlobal = atmosphericModel == "ICON";
     bool iconDirect = noProxy && (atmosphericModel == "ICON-EU" || iconGlobal) && !dwdCombo;
+    // ECMWF IFS open data, straight from ECMWF (EcmwfProvider)
+    bool ecmwfDirect = noProxy && atmosphericModel == "ECMWF";
+    double ecmwfDownloadMB = 0;
     if (dwdDirect)
     {
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
@@ -1489,6 +1528,31 @@ void DialogLoadGRIB::slotParameterUpdated ()
         qint64 bytes = steps * nFields * (nodes * 2 + 200);
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
     }
+    else if (ecmwfDirect)
+    {
+        // Every field is cropped to the area (plus one node each side) at
+        // the IFS resolution; ECMWF packs most fields with 12 to 16 bits
+        // (CCSDS), counted here as 16 bits per point.
+        double d = cbResolution->currentText().toDouble();
+        if (d <= 0) d = 0.25;
+        double dx = qMin(fabs(xmax - xmin), 360.0);
+        double dy = qMin(fabs(ymax - ymin), 180.0);
+        qint64 nodes = qint64(ceil(dx / d) + 3) * qint64(ceil(dy / d) + 3);
+        int nSkewT = chkAltitude_SkewT->isChecked()
+                   ? EcmwfProvider::skewTLevels().size() * 4 + 4 : 0;
+        int nFields = (pressure ? 1 : 0) + (wind ? 2 : 0) + ((temp || humid) ? 1 : 0)
+                    + (humid ? 1 : 0) + (rain ? 1 : 0) + (cloud ? 1 : 0)
+                    + (GUSTsfc ? 1 : 0) + (CAPEsfc ? 1 : 0)
+                    + nbalt * (nSkewT > 0 ? 1 : 5) + nSkewT;
+        if (nFields == 0) nFields = 3;    // default set of the provider
+        qint64 steps = EcmwfProvider::forecastHoursFor(days, interval).size();
+        qint64 bytes = steps * nFields * (nodes * 2 + 200);
+        estimate = (int) qMin<qint64>(bytes, 2000000000LL);
+        // ECMWF publishes global fields only: every field is downloaded
+        // whole and cropped here. About 0.7 MB per field at 0.25 deg and
+        // 4.5 MB at 0.1 deg (CCSDS, 7 to 16 bits per value by parameter).
+        ecmwfDownloadMB = steps * nFields * (d < 0.2 ? 4.5 : 0.7);
+    }
     else
     {
         int wavEstimate = estimate - atmEstimate;
@@ -1532,9 +1596,13 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // Same 100 MB cap for ICON-EU + GWAM/EWAM (DwdComboProvider) and for
     // ICON-EU or ICON alone (DwdIconProvider, also straight from DWD;
     // pressure levels and Skew-T data make bigger files).
-    const double maxKB = (dwdDirect || dwdCombo || iconDirect) ? 102400 : 51200;
-    if (dwdDirect || dwdCombo || iconDirect)
+    // ECMWF open data likewise (EcmwfProvider).
+    const double maxKB = (dwdDirect || dwdCombo || iconDirect || ecmwfDirect) ? 102400 : 51200;
+    if (dwdDirect || dwdCombo || iconDirect || ecmwfDirect)
         sizeMsg.replace("50 MB", "100 MB");
+    if (ecmwfDirect && ecmwfDownloadMB > 0)
+        sizeMsg += tr(" - download ≃ %1 MB of global fields")
+                   .arg(ecmwfDownloadMB, 0, 'f', 0);
     slotGribMessage(sizeMsg);
 
     if (estimate == 0 || estKB > maxKB)
