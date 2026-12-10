@@ -73,6 +73,23 @@ qint64 DwdWaveProvider::estimateBytes(const QString &wvModel, bool sgwh, bool sw
     return nbrec * bytesPerStep(wvModel, sgwh, swell, wwav, wtot, wvwind);
 }
 
+double DwdWaveProvider::areaShare(const QString &wvModel, double xmin, double xmax,
+                                  double ymin, double ymax)
+{
+    // Grids of the DWD files: GWAM 1440x699 at 0.25 deg, EWAM 526x721 at
+    // 0.1 x 0.05 deg. The saved file keeps the area plus one node on each
+    // side (GribCropper); four extra nodes per axis keep the figure on the
+    // safe side.
+    bool ewam = (wvModel == "EWAM");
+    const double nLon = ewam ? 526.0 : 1440.0;
+    const double nLat = ewam ? 721.0 : 699.0;
+    const double dLon = ewam ? 0.1 : 0.25;
+    const double dLat = ewam ? 0.05 : 0.25;
+    double nx = qMin(double(int(qAbs(xmax - xmin) / dLon) + 4), nLon);
+    double ny = qMin(double(int(qAbs(ymax - ymin) / dLat) + 4), nLat);
+    return (nx * ny) / (nLon * nLat);
+}
+
 void DwdWaveProvider::stop()
 {
     AbstractGribProvider::stop();
