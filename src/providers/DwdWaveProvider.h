@@ -43,6 +43,11 @@ public:
     static qint64 bytesPerStep(const QString &wvModel, bool sgwh, bool swell,
                                bool wwav, bool wtot, bool wvwind);
     // URL of one DWD wave file.
+    // Share (0..1) of the model grid covered by the area plus one node on
+    // each side. The downloads are cropped to the area on the client, so the
+    // whole-file sizes of estimateBytes() and bytesPerStep() scale by it.
+    static double areaShare(const QString &wvModel, double xmin, double xmax,
+                            double ymin, double ymax);
     static QString urlFor(const QString &model, const QString &cycleDate,
                           const QString &cycleHour, const QString &variable, int hour);
 

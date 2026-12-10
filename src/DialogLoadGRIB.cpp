@@ -1486,26 +1486,36 @@ void DialogLoadGRIB::slotParameterUpdated ()
     double ecmwfDownloadMB = 0;
     if (dwdDirect)
     {
+        // The files are cropped to the area on the client: the whole-file
+        // sizes are scaled by the share of the model grid that it covers
         qint64 bytes = DwdWaveProvider::estimateBytes(waveModel,
                             chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
                             chkWaveWind->isChecked(), chkWaveTotal->isChecked(),
                             chkWaveModelWind->isChecked(), days, interval);
+        bytes = qint64(bytes * DwdWaveProvider::areaShare(waveModel, xmin, xmax, ymin, ymax));
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
     }
     else if (dwdCombo)
     {
-        // Both models are downloaded as whole files (ICON-EU European domain,
-        // GWAM global), for the forecast steps common to the two of them.
+        // Both models are cropped to the area on the client (ICON-EU is
+        // regridded to it): the whole-domain sizes are scaled by the share of
+        // each grid that the area covers, for the forecast steps common to
+        // the two of them.
         qint64 steps = DwdComboProvider::commonHours(waveModel, days, interval).size();
         // ICON-EU fields beyond the surface set: CAPE, CIN, pressure levels
         int extraFields = (CAPEsfc ? 1 : 0) + (CINsfc ? 1 : 0) + (isotherm0 ? 1 : 0)
                           + nbalt * (nbskewt > 0 ? 1 : 5) + nbskewt;
-        qint64 perStep = DwdIconProvider::bytesPerStep(pressure, wind, temp, humid,
-                                                       rain, cloud, GUSTsfc, snowDepth,
-                                                       extraFields)
-                       + DwdWaveProvider::bytesPerStep(waveModel,
+        // ICON-EU domain: 1377x657 nodes at 0.0625 deg (86 x 41 deg)
+        double iconNx = qMin(double(int(qMin(fabs(xmax - xmin), 86.0) / 0.0625) + 4), 1377.0);
+        double iconNy = qMin(double(int(qMin(fabs(ymax - ymin), 41.0) / 0.0625) + 4), 657.0);
+        double iconShare = iconNx * iconNy / (1377.0 * 657.0);
+        qint64 perStep = qint64(DwdIconProvider::bytesPerStep(pressure, wind, temp, humid,
+                                                              rain, cloud, GUSTsfc, snowDepth,
+                                                              extraFields) * iconShare)
+                       + qint64(DwdWaveProvider::bytesPerStep(waveModel,
                             chkWaveSig->isChecked(), chkWaveSwell->isChecked(),
-                            chkWaveWind->isChecked(), chkWaveTotal->isChecked(), false);
+                            chkWaveWind->isChecked(), chkWaveTotal->isChecked(), false)
+                            * DwdWaveProvider::areaShare(waveModel, xmin, xmax, ymin, ymax));
         estimate = (int) qMin<qint64>(steps * perStep, 2000000000LL);
     }
     else if (iconDirect)
