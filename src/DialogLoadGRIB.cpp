@@ -1305,6 +1305,18 @@ void DialogLoadGRIB::slotParameterUpdated ()
 {
     // adapt the selectors to ICON-EU + GWAM/EWAM if needed
     setComboSelectors();
+    // ECMWF direct downloads carry no wave data: switch the wave model off
+    bool noWaves = !Util::getSetting("useLegacyProxyServer", false).toBool()
+                   && cbModel->currentText() == "ECMWF";
+    if (noWaves && cbWvModel->currentIndex() != 0) {
+        cbWvModel->setCurrentIndex(0);
+        for (auto *chk : {chkWaveSig, chkWaveSwell, chkWaveWind,
+                          chkWaveTotal, chkWaveModelWind}) {
+            chk->setChecked(false);
+            chk->setEnabled(false);
+        }
+    }
+    cbWvModel->setEnabled(!noWaves);
     // propage the change
     updateParameters();
 
