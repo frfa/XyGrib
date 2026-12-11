@@ -759,6 +759,17 @@ void DialogLoadGRIB::slotAtmModelSettings()
                                   chkAltitude600, chkAltitude700, chkAltitude850, chkAltitude925,
                                   chkAltitude_All, chkAltitude_SkewT })
                 c->setEnabled(true);
+
+            // The legacy ECMWF branch above unchecked these boxes; give
+            // back the saved state, or it is lost every time the dialog
+            // is created.
+            chkWind->setChecked    (Util::getSetting("downloadWind", true).toBool());
+            chkGUSTsfc->setChecked (Util::getSetting("downloadGUSTsfc", true).toBool());
+            chkTemp->setChecked    (Util::getSetting("downloadTemp", true).toBool());
+            chkCAPEsfc->setChecked (Util::getSetting("downloadCAPEsfc", true).toBool());
+            chkCloud->setChecked   (Util::getSetting("downloadCloud", true).toBool());
+            chkHumid->setChecked   (Util::getSetting("downloadHumid", true).toBool());
+            chkRain->setChecked    (Util::getSetting("downloadRain", true).toBool());
         }
     }
     else if (amod == "NAM CONUS")
