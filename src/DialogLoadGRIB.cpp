@@ -1316,9 +1316,12 @@ void DialogLoadGRIB::slotParameterUpdated ()
 {
     // adapt the selectors to ICON-EU + GWAM/EWAM if needed
     setComboSelectors();
-    // ECMWF direct downloads carry no wave data: switch the wave model off
+    // ECMWF and Meteo-France (Arpege, Arome) direct downloads carry no wave
+    // data: switch the wave model off
     bool noWaves = !Util::getSetting("useLegacyProxyServer", false).toBool()
-                   && cbModel->currentText() == "ECMWF";
+                   && (cbModel->currentText() == "ECMWF"
+                       || cbModel->currentText().startsWith("Arpege")
+                       || cbModel->currentText().startsWith("Arome"));
     if (noWaves && cbWvModel->currentIndex() != 0) {
         cbWvModel->setCurrentIndex(0);
         for (auto *chk : {chkWaveSig, chkWaveSwell, chkWaveWind,
