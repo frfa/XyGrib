@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
+#include <QStandardItemModel>
 #include <cmath>
 #include <cassert>
 
@@ -1796,6 +1797,18 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
     cbModel->setMaxVisibleItems(15);
     ind = Util::getSetting("downloadIndModel", 0).toInt();
     ind = Util::inRange(ind, 0, cbModel->count()-1);
+    // NAM has no download path yet: it would silently return GFS data.
+    // Disable instead of remove, the selection is saved by index.
+    auto *modelItems = qobject_cast<QStandardItemModel *>(cbModel->model());
+    assert(modelItems);
+    for (const char *name : {"NAM CONUS", "NAM CACBN", "NAM PACIFIC"}) {
+        int i = cbModel->findText(name);
+        assert(i >= 0);
+        modelItems->item(i)->setEnabled(false);
+        modelItems->item(i)->setText(QString("%1 (n/a)").arg(name));
+    }
+    if (!modelItems->item(ind)->isEnabled())
+        ind = 0;
     cbModel->setCurrentIndex(ind);
 
     //Wave model combobox
