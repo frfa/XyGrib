@@ -1,0 +1,27 @@
+name: ci
+
+# Every push and pull request: build and package XyGrib for Linux (AppImage
+# x86_64 and aarch64, Fedora RPM), Windows (x64, ARM64) and macOS (arm64),
+# and run the self-test of each package (src/SelfTest.h). No network
+# access needed besides the build dependencies. The packages are kept as
+# artifacts of the run for 7 days.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+  windows:
+    uses: ./.github/workflows/windows.yml
+  macos:
+    uses: ./.github/workflows/macos.yml
+  fedora:
+    uses: ./.github/workflows/fedora.yml

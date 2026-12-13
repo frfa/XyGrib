@@ -1,0 +1,129 @@
+name: windows
+
+# XyGrib for Windows x64 (MSYS2 UCRT64, gcc) and Windows on ARM64 (MSYS2
+# CLANGARM64, clang, on GitHub's free windows-11-arm runner for public
+# repositories). Each produces a zip: unpack and run XyGrib.exe.
+# Packaging: ci/windows-bundle.sh.
+
+on:
+  # pushes and pull requests go through ci.yml, tags through release.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      online:
+        description: 'Self-test downloads from GFS, ICON and ECMWF too'
+        type: boolean
+        default: false
+
+jobs:
+  msys2:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            msystem: UCRT64
+          - arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # On the ARM64 image the MSYS2 keyring is older than the key that now
+      # signs the package databases ("unknown trust"), so setup-msys2 only
+      # installs MSYS2 there and the next step updates the keyring first.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: ${{ matrix.arch == 'x64' }}
+          install: ${{ matrix.arch == 'x64' && 'zip' || '' }}
+          pacboy: >-
+            ${{ matrix.arch == 'x64' && 'cc:p cmake:p ninja:p qt6-base:p qt6-5compat:p qt6-translations:p proj:p libnova:p
+            openjpeg2:p libpng:p zlib:p bzip2:p libaec:p' || '' }}
+
+      # New msys2-keyring with database signatures not enforced for this one
+      # sync, package signatures still required: the keyring package is
+      # verified by a key the old keyring already trusts. Then the normal
+      # signature policy again for the update and the packages.
+      - name: Update the MSYS2 keyring and install the packages (ARM64)
+        if: matrix.arch == 'arm64'
+        run: |
+          set -e
+          cp /etc/pacman.conf /tmp/pacman.conf.orig
+          sed -i 's/^SigLevel *=.*/SigLevel = PackageRequired DatabaseNever/' /etc/pacman.conf
+          pacman -Sy --noconfirm msys2-keyring
+          cp /tmp/pacman.conf.orig /etc/pacman.conf
+          pacman-key --populate msys2
+          pacman -Syy --noconfirm
+          pkgs=""
+          for p in cc cmake ninja qt6-base qt6-5compat qt6-translations proj libnova openjpeg2 libpng zlib bzip2 libaec; do
+            pkgs="$pkgs ${MINGW_PACKAGE_PREFIX}-$p"
+          done
+          pacman -S --needed --noconfirm zip $pkgs
+
+      # The Windows branch of CMakeLists.txt looks for static libproj.a,
+      # libbz2.a, libz.a and libpng.a (a hand-made static build); with MSYS2
+      # the shared libraries are used, so the import libraries are named here.
+      - name: Build
+        run: |
+          set -e
+          P=$MINGW_PREFIX
+          lib() { for f in "$@"; do [ -f "$P/lib/$f" ] && { echo "$P/lib/$f"; return; }; done; echo "missing: $*" >&2; exit 1; }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_TRANSLATIONS=OFF \
+            -DPROJ_LIBRARIES="$(lib libproj.dll.a)"       -DPROJ_INCLUDE_DIRS="$P/include" \
+            -DBZIP2_LIBRARIES="$(lib libbz2.dll.a)"       -DBZIP2_INCLUDE_DIR="$P/include" \
+            -DZLIB_LIBRARIES="$(lib libz.dll.a)"          -DZLIB_INCLUDE_DIR="$P/include" \
+            -DPNG_LIBRARIES="$(lib libpng.dll.a libpng16.dll.a)" -DPNG_INCLUDE_DIR="$P/include" \
+            -DLIBNOVA_LIBRARY="$(lib libnova.dll.a libnova.a)" -DLIBNOVA_INCLUDE_DIR="$P/include" \
+            -DOPENJPEG_LIBRARIES="$(lib libopenjp2.dll.a)" \
+            -DOPENJPEG_INCLUDE_DIR="$(ls -d $P/include/openjpeg-* | head -1)"
+          cmake --build build
+
+      - name: Bundle into a zip
+        run: ci/windows-bundle.sh build dist ${{ matrix.arch }}
+
+      # The same checks as on Linux and macOS (src/SelfTest.h), from a PATH
+      # with only Windows itself, so a DLL that was not bundled fails here
+      # and not on the user's PC, and from another folder, so the data must
+      # come from the zip.
+      - name: Self-test
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $out = Join-Path $env:RUNNER_TEMP "selftest-windows-${{ matrix.arch }}"
+          $grib = Join-Path $PWD "ci\selftest\test.grib2"
+          # only Windows' own folders on PATH: the zip must carry every DLL
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $a = @("-Ini:appLanguage=en", "`"-selftest:$out`"", "`"-selftest-grib:$grib`"")
+          if ("${{ inputs.online }}" -eq "true") { $a += "-selftest-online" }
+          $p = Start-Process -FilePath "$($dir.FullName)\XyGrib.exe" -ArgumentList $a `
+                 -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          $null = $p.Handle    # keeps the exit code readable after exit
+          if (-not $p.WaitForExit(1000 * 1000)) { Stop-Process -Id $p.Id -Force; throw "timed out" }
+          "SELFTEST_DIR=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (Test-Path "$out\report.json") {
+            (Get-Content "$out\report.json" -Raw | ConvertFrom-Json).failures | ForEach-Object { Write-Host "FAIL $_" }
+          } else { throw "no report.json" }
+          if ($p.ExitCode -ne 0) { throw "self-test failed (exit code $($p.ExitCode))" }
+          Write-Host "all checks passed"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-windows-${{ matrix.arch }}
+          path: ${{ env.SELFTEST_DIR }}
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XyGrib-windows-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

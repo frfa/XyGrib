@@ -156,6 +156,8 @@ public slots:
     signals:
         void signalMapQuality (int quality);
 
+    friend class SelfTest;   // -selftest reaches the map and projection
+
     protected:
 
     private:
