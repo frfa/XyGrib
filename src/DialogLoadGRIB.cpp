@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
+#include <QListView>
 #include <QStandardItemModel>
 #include <cmath>
 #include <cassert>
@@ -1210,7 +1211,8 @@ void DialogLoadGRIB::slotWaveModelSettings()
 //-------------------------------------------------------------------------------
 void DialogLoadGRIB::setWaveSelectors ()
 {
-    if (cbWvModel->currentIndex() == 0) // none
+    if (cbWvModel->currentIndex() == 0
+            || cbWvModel->currentText() == "ECMWF") // none
     	return;
 
     int ind = 0;
@@ -1317,16 +1319,33 @@ void DialogLoadGRIB::slotParameterUpdated ()
 {
     // adapt the selectors to ICON-EU + GWAM/EWAM if needed
     setComboSelectors();
-    // ECMWF and Meteo-France (Arpege, Arome) direct downloads carry no wave
-    // data: switch the wave model off
-    bool noWaves = !Util::getSetting("useLegacyProxyServer", false).toBool()
-                   && (cbModel->currentText() == "ECMWF"
-                       || cbModel->currentText().startsWith("Arpege")
-                       || cbModel->currentText().startsWith("Arome"));
-    if (noWaves && cbWvModel->currentIndex() != 0) {
+    // Each wave model is offered only where it can be downloaded: ECMWF waves
+    // come with the direct ECMWF atmosphere and are its only wave model;
+    // Meteo-France (Arpege, Arome) direct downloads carry no wave data
+    const bool direct = !Util::getSetting("useLegacyProxyServer", false).toBool();
+    const QString atm = cbModel->currentText();
+    const bool ecmwfAtm = direct && atm == "ECMWF";
+    const bool noWaves = direct && (atm.startsWith("Arpege") || atm.startsWith("Arome"));
+    // Also hidden, since the theme does not grey out disabled entries
+    auto *items = qobject_cast<QStandardItemModel *>(cbWvModel->model());
+    auto *view = qobject_cast<QListView *>(cbWvModel->view());
+    for (int i = 1; i < cbWvModel->count(); i++) {
+        const bool offered = (cbWvModel->itemText(i) == "ECMWF") == ecmwfAtm;
+        if (items) items->item(i)->setEnabled(offered);
+        if (view) view->setRowHidden(i, !offered);
+    }
+    if (cbWvModel->currentIndex() != 0
+            && (noWaves || (cbWvModel->currentText() == "ECMWF") != ecmwfAtm)) {
         cbWvModel->setCurrentIndex(0);
         for (auto *chk : {chkWaveSig, chkWaveSwell, chkWaveWind,
                           chkWaveTotal, chkWaveModelWind}) {
+            chk->setChecked(false);
+            chk->setEnabled(false);
+        }
+    }
+    // ECMWF open data has no swell or wind wave partitions
+    if (cbWvModel->currentText() == "ECMWF") {
+        for (auto *chk : {chkWaveSwell, chkWaveWind, chkWaveModelWind}) {
             chk->setChecked(false);
             chk->setEnabled(false);
         }
@@ -1499,7 +1518,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // least one wave parameter is selected.
     bool comboModels = noProxy && DwdComboProvider::handles(atmosphericModel, waveModel);
     // Total waves (mwd + tm10) are only available from DWD Open Data.
-    chkWaveTotal->setEnabled(dwdDirect || comboModels);
+    chkWaveTotal->setEnabled(dwdDirect || comboModels || waveModel == "ECMWF");
     // Wind from the wave model (dd_10m + sp_10m): wave-only DWD downloads.
     chkWaveModelWind->setEnabled(dwdDirect);
     bool dwdCombo = comboModels
@@ -1581,14 +1600,21 @@ void DialogLoadGRIB::slotParameterUpdated ()
                     + (humid ? 1 : 0) + (rain ? 1 : 0) + (cloud ? 1 : 0)
                     + (GUSTsfc ? 1 : 0) + (CAPEsfc ? 1 : 0)
                     + nbalt * (nSkewT > 0 ? 1 : 5) + nSkewT;
-        if (nFields == 0) nFields = 3;    // default set of the provider
+        // Waves: swh, and mwd + mwp, on the 0.25 deg wave grid
+        int nWave = 0;
+        if (waveModel == "ECMWF")
+            nWave = (chkWaveSig->isChecked() ? 1 : 0)
+                    + (chkWaveTotal->isChecked() ? 2 : 0);
+        if (nFields == 0 && nWave == 0) nFields = 3;    // default set of the provider
+        qint64 waveNodes = qint64(ceil(dx / 0.25) + 3) * qint64(ceil(dy / 0.25) + 3);
         qint64 steps = EcmwfProvider::forecastHoursFor(days, interval).size();
-        qint64 bytes = steps * nFields * (nodes * 2 + 200);
+        qint64 bytes = steps * (nFields * (nodes * 2 + 200)
+                                + nWave * (waveNodes * 2 + 200));
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
         // ECMWF publishes global fields only: every field is downloaded
         // whole and cropped here. About 0.7 MB per field at 0.25 deg and
         // 4.5 MB at 0.1 deg (CCSDS, 7 to 16 bits per value by parameter).
-        ecmwfDownloadMB = steps * nFields * (d < 0.2 ? 4.5 : 0.7);
+        ecmwfDownloadMB = steps * (nFields * (d < 0.2 ? 4.5 : 0.7) + nWave * 0.45);
     }
     else
     {
@@ -1814,7 +1840,7 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
     //Wave model combobox
     cbWvModel = new QComboBox(this);
     assert(cbWvModel);
-    cbWvModel->addItems(QStringList()<< tr("None") << "WW3"<< "GWAM" << "EWAM"  );
+    cbWvModel->addItems(QStringList()<< tr("None") << "WW3"<< "GWAM" << "EWAM" << "ECMWF"  );
     cbWvModel->setMinimumWidth (sizemin);
     ind = Util::getSetting("downloadIndWaveModel", 0).toInt();
     ind = Util::inRange(ind, 0, cbWvModel->count()-1);

@@ -49,7 +49,7 @@ struct GribRequestParams {
     bool sgwh;
     bool swell;
     bool wwav;
-    bool wtot;   // total waves: mean direction + mean period (DWD only)
+    bool wtot;   // total waves: mean direction + mean period (DWD, ECMWF)
     bool wvwind; // wind from the wave model: dd_10m + sp_10m (DWD only)
 
     // Set only by DwdComboProvider: when not empty, the DWD providers download
