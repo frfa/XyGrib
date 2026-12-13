@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QStringList>
 #include <QTimer>
 #include <QWindow>
+#include "WaylandDialogs.h"
 #include <QIcon>
 #include <QTranslator>
 #include <QTime>
@@ -42,7 +43,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 int main (int argc, char *argv[])
 {
+    // Silence a harmless Qt Wayland warning that fires when several
+    // top-level surfaces compete for text-input focus.
+    if (qEnvironmentVariableIsEmpty("QT_LOGGING_RULES"))
+        qputenv("QT_LOGGING_RULES", "qt.qpa.wayland.textinput=false");
     QApplication app(argc, argv);
+    // Movable modal dialogs on Wayland (see WaylandDialogs.h)
+    WaylandDialogs::install();
+    // Lets GNOME/Wayland match the window to the desktop file so the
+    // dock uses the Icon= entry instead of the tiny window icon. In an
+    // AppImage the app id comes from the organisation domain instead
+    // (org.opengribs.XyGrib); setting a desktop file name there was
+    // reported to make the portal registration fail ("Connection already
+    // associated with an application ID").
+    if (qEnvironmentVariableIsEmpty("APPIMAGE"))
+        app.setDesktopFileName("xygrib");
     // Application-wide icon (sun, same as Windows/macOS). The window
     // icon is set later; this covers the taskbar before the window exists.
     {

@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cassert>
 
 #include <QApplication>
+#include <QGuiApplication>
 
 #include "Util.h" 
 #include "LongTaskProgress.h" 
@@ -36,6 +37,15 @@ LongTaskProgress::LongTaskProgress (QWidget *parent)
 	progress->setMinimumWidth (300);
 	
 	progress->setWindowModality(Qt::WindowModal);
+	// On Wayland every window that is shown asks the compositor for an
+	// activation token, and GNOME treats that request as an application
+	// launch, with the busy cursor, until the token is used. This dialog
+	// is often shown and hidden again within milliseconds (already in this
+	// constructor, below), before the token arrives; Qt then drops it
+	// unused and GNOME keeps the busy cursor for its 15 s timeout. A
+	// progress dialog does not need to take focus, so do not ask.
+	if (QGuiApplication::platformName().startsWith("wayland"))
+		progress->setAttribute(Qt::WA_ShowWithoutActivating);
  	progress->setAutoClose (false);
  	progress->setAutoReset (false);
 	continueDownload = true; 

@@ -863,7 +863,7 @@ QString Util::pathData()
 
 
 //-------------------------------------------------
-// Modal message boxes.
+// Modal message boxes. On Wayland, WaylandDialogs keeps them movable.
 static void showMessageBox(QWidget *parent, QMessageBox::Icon icon,
                             const QString &title, const QString &text)
 {
