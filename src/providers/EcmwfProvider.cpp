@@ -122,24 +122,37 @@ QSet<QString> EcmwfProvider::buildFieldList() const
         for (const char *v : { "sp", "2t", "2d", "mucape" })
             sfc(v);
     }
-    if (f.isEmpty()) {
+    const bool waves = p.wvModel == "ECMWF" && (p.sgwh || p.wtot);
+    if (f.isEmpty() && !waves) {
         sfc("msl"); sfc("10u"); sfc("10v");
+    }
+    // Wave fields come from their own file: "wave" stands for the levtype
+    if (waves) {
+        if (p.sgwh) f.insert(key("swh", "wave", 0));
+        if (p.wtot) {
+            f.insert(key("mwd", "wave", 0));
+            f.insert(key("mwp", "wave", 0));
+        }
     }
     return f;
 }
 
 QStringList EcmwfProvider::filesOfStep() const
 {
-    if (resolDir == "0p25")
-        return { "" };                       // one combined file
-    bool hasSfc = false, hasPl = false;
+    bool hasSfc = false, hasPl = false, hasWave = false;
     for (const QString &k : fields) {
-        if (k.contains("/pl/")) hasPl = true;
+        if (k.contains("/wave/")) hasWave = true;
+        else if (k.contains("/pl/")) hasPl = true;
         else hasSfc = true;
     }
     QStringList files;
-    if (hasSfc) files << "sfc";
-    if (hasPl) files << "pl";
+    if (resolDir == "0p25") {
+        if (hasSfc || hasPl) files << "";    // one combined file
+    } else {
+        if (hasSfc) files << "sfc";
+        if (hasPl) files << "pl";
+    }
+    if (hasWave) files << "wave";
     return files;
 }
 
@@ -150,6 +163,11 @@ QString EcmwfProvider::fileUrl(const QDateTime &r, int hour, const QString &levt
     // .../20261207/00z/ifs/0p1/oper/20261207000000-24h-oper-fc-sfc.grib2
     QString date = r.toString("yyyyMMdd");
     QString hh = r.toString("HH");
+    if (levtype == "wave")                   // published at 0.25 deg only
+        return QString("%1/%2/%3z/ifs/0p25/wave/%2%3%4-%5h-wave-fc.%6")
+                .arg(baseUrl, date, hh, QString("0000"))
+                .arg(hour)
+                .arg(ext);
     return QString("%1/%2/%3z/ifs/%4/oper/%2%3%5-%6h-oper-fc%7.%8")
             .arg(baseUrl, date, hh, resolDir, QString("0000"))
             .arg(hour)
@@ -295,7 +313,8 @@ void EcmwfProvider::slotIndexFinished()
     for (const QByteArray &line : lines) {
         if (line.trimmed().isEmpty()) continue;
         QJsonObject o = QJsonDocument::fromJson(line).object();
-        QString levtype = o.value("levtype").toString();
+        QString levtype = currentFile == "wave" ? currentFile
+                                                : o.value("levtype").toString();
         int level = levtype == "pl" ? o.value("levelist").toVariant().toInt() : 0;
         QString k = key(o.value("param").toString(), levtype, level);
         if (!fields.contains(k) || found.contains(k)) continue;
@@ -305,7 +324,9 @@ void EcmwfProvider::slotIndexFinished()
     }
     // Fields of this file that it does not have (e.g. the gust at +0 h)
     for (const QString &k : fields) {
-        bool inThisFile = resolDir == "0p25" || k.contains("/" + currentFile + "/");
+        const bool isWave = k.contains("/wave/");
+        bool inThisFile = currentFile == "wave" ? isWave
+                : !isWave && (resolDir == "0p25" || k.contains("/" + currentFile + "/"));
         if (inThisFile && !found.contains(k)) missing.insert(k);
     }
     fieldsInStep += found.size();
@@ -435,7 +456,7 @@ void EcmwfProvider::finishDownload()
     for (const QString &k : missing) {
         QString name = k.section('/', 0, 0);
         if ((name == "10fg" || name == "tp") && forecastHours.size() > 1) continue;
-        absent << QString(k).replace("/sfc/0", "").replace("/pl/", "@");
+        absent << QString(k).replace("/sfc/0", "").replace("/wave/0", "").replace("/pl/", "@");
     }
     absent.sort();
 

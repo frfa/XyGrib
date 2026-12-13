@@ -18,6 +18,7 @@ XyGrib: meteorological GRIB file viewer
 // .index giving the byte offset and length of every field. Only the fields
 // that are needed are fetched, with HTTP range requests, and every step is
 // cropped to the requested area (GribCropper) before the next one starts.
+// Waves are in a separate file of each step (wave/ directory, 0.25 deg only).
 class EcmwfProvider : public AbstractGribProvider
 {
     Q_OBJECT
@@ -46,7 +47,7 @@ private:
     QSet<QString> buildFieldList() const;
     QString fileUrl(const QDateTime &run, int hour, const QString &levtype,
                     const QString &ext) const;
-    QStringList filesOfStep() const;           // "" (0.25 deg) or "sfc" / "pl"
+    QStringList filesOfStep() const;           // "" (0.25 deg) or "sfc" / "pl", "wave"
     void probeNextRun();
     void startStep();
     void fetchNextIndex();
@@ -58,7 +59,7 @@ private:
     GribRequestParams requestParams;
     QString baseUrl;                   // .../forecasts
     QString resolDir;                  // 0p25 or 0p1
-    QSet<QString> fields;              // "param/levtype/level"
+    QSet<QString> fields;              // "param/levtype/level" ("wave": wave file)
     QVector<int> wantedHours;
     QVector<QDateTime> candidates;     // runs to try, newest first
     int candidateIndex;
