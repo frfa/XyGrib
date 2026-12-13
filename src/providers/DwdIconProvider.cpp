@@ -3,6 +3,9 @@ XyGrib: meteorological GRIB file viewer
 ***********************************************************************/
 
 #include "DwdIconProvider.h"
+
+#include <QTimer>
+#include <functional>
 #include "Util.h"
 #include <bzlib.h>
 #include <cstdio>
@@ -111,6 +114,7 @@ void DwdIconProvider::startDownload(const GribRequestParams &params)
 {
     requestParams = params;
     isAborted = false;
+    retries = 0;
     accumulatedGribData.clear();
     bytesDownloaded = 0;
     currentStepIndex = 0;
@@ -221,6 +225,7 @@ void DwdIconProvider::probeNextCandidate()
                                .arg(modelName()).arg(probeHour).arg(probeDate));
 
     QNetworkRequest request = Util::makeNetworkRequest(probeUrl);
+    request.setTransferTimeout(kTransferTimeoutMs);
     // Use HEAD request to avoid downloading the full file
     if (probeReply) probeReply->deleteLater();
     probeReply = networkManager->head(request);
@@ -267,6 +272,7 @@ void DwdIconProvider::fetchGrid()
     QString param = clatMsg.isEmpty() ? "clat" : "clon";
     emit signalGribSendMessage(tr("Fetching DWD %1 grid (%2)...").arg(modelName()).arg(param.toUpper()));
     QNetworkRequest request = Util::makeNetworkRequest(urlFor(cycleDate, cycleHour, param, 0, global));
+    request.setTransferTimeout(kTransferTimeoutMs);
     if (gridReply) gridReply->deleteLater();
     gridReply = networkManager->get(request);
     connect(gridReply, SIGNAL(finished()), this, SLOT(slotGridFinished()));
@@ -278,9 +284,15 @@ void DwdIconProvider::slotGridFinished()
     bool ok = (gridReply->error() == QNetworkReply::NoError);
     QByteArray body = ok ? gridReply->readAll() : QByteArray();
     QString errText = gridReply->errorString();
+    const bool transient = isTransient(gridReply);
     gridReply->deleteLater();
     gridReply = nullptr;
 
+    if (!ok && transient && retries < kMaxRetries) {
+        retryLater([this]() { fetchGrid(); });
+        return;
+    }
+    retries = 0;
     if (!ok || body.isEmpty()) {
         emit signalGribLoadError(tr("Could not download the DWD %1 grid: %2").arg(modelName()).arg(errText));
         return;
@@ -347,6 +359,7 @@ void DwdIconProvider::processNextFile()
     emit signalGribReadProgress(1, currentFileNum - 1, totalFiles);
 
     QNetworkRequest request = Util::makeNetworkRequest(urlStr);
+    request.setTransferTimeout(kTransferTimeoutMs);
     if (currentReply) {
         currentReply->deleteLater();
     }
@@ -368,6 +381,13 @@ void DwdIconProvider::slotFileFinished()
             QByteArray regular = regridder.regrid(body);
             if (!regular.isEmpty())
                 accumulatedGribData.append(regular);
+        } else if (isTransient(currentReply) && retries < kMaxRetries) {
+            // stalled (transfer timeout), refused or a server error: the
+            // same file again, after a pause
+            currentReply->deleteLater();
+            currentReply = nullptr;
+            retryLater([this]() { processNextFile(); });
+            return;
         } else {
             int httpCode = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             // 404 at hour=0 is unusual; for later hours it can mean the step doesn't exist
@@ -382,8 +402,31 @@ void DwdIconProvider::slotFileFinished()
         currentReply = nullptr;
     }
 
+    retries = 0;
     currentParamIndex++;
     processNextFile();
+}
+
+// A request that stalls (no data for kTransferTimeoutMs), cannot connect,
+// or gets 429/5xx is retried up to kMaxRetries times, as in DwdWaveProvider;
+// without a timeout a stalled transfer kept the download waiting forever.
+bool DwdIconProvider::isTransient (QNetworkReply *reply)
+{
+    const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    return http == 0 || http == 429 || http >= 500;
+}
+
+void DwdIconProvider::retryLater (std::function<void()> again)
+{
+    retries++;
+    const int delayMs = retries == 1 ? 2000 : 5000;
+    fprintf(stderr, "[DWD ICON] request failed, retry %d in %d s\n", retries, delayMs / 1000);
+    emit signalGribSendMessage(tr("DWD %1: no answer, retrying (%2/%3)...")
+                               .arg(modelName()).arg(retries).arg(kMaxRetries));
+    QTimer::singleShot(delayMs, this, [this, again]() {
+        if (!isAborted)
+            again();
+    });
 }
 
 QVector<int> DwdIconProvider::forecastHoursFor(int days, int interval, bool global)

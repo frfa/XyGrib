@@ -4767,4 +4767,63 @@ Are you sure ?</source>
         <translation>dd°mm,mm&apos;</translation>
     </message>
 </context>
+<context>
+    <name>DwdIconProvider</name>
+    <message>
+        <source>%1 download complete: %2 KB</source>
+        <translation>Загрузка %1 завершена: %2 КБ</translation>
+    </message>
+    <message>
+        <source>Could not determine latest DWD %1 cycle with data up to +%2 h. The DWD server may be updating. Please try again in a few minutes.</source>
+        <translation>Не удалось определить последний цикл DWD %1 с данными до +%2 ч. Сервер DWD, возможно, обновляется. Повторите попытку через несколько минут.</translation>
+    </message>
+    <message>
+        <source>Could not download the DWD %1 grid: %2</source>
+        <translation>Не удалось загрузить сетку DWD %1: %2</translation>
+    </message>
+    <message>
+        <source>DWD %1: no answer, retrying (%2/%3)...</source>
+        <translation>DWD %1: нет ответа, повтор (%2/%3)...</translation>
+    </message>
+    <message>
+        <source>Detecting latest DWD %1 cycle...</source>
+        <translation>Определение последнего цикла DWD %1...</translation>
+    </message>
+    <message>
+        <source>Fetching DWD %1 [%2/%3] +%4h %5 (%6 MB)...</source>
+        <translation>Загрузка DWD %1 [%2/%3] +%4ч %5 (%6 МБ)...</translation>
+    </message>
+    <message>
+        <source>Fetching DWD %1 grid (%2)...</source>
+        <translation>Загрузка сетки DWD %1 (%2)...</translation>
+    </message>
+    <message>
+        <source>Invalid DWD %1 grid (%2).</source>
+        <translation>Неверная сетка DWD %1 (%2).</translation>
+    </message>
+    <message>
+        <source>Invalid area for DWD ICON.</source>
+        <translation>Неверная область для DWD ICON.</translation>
+    </message>
+    <message>
+        <source>No DWD %1 data could be downloaded. Check selected cycle/date or try again later.</source>
+        <translation>Не удалось загрузить данные DWD %1. Проверьте выбранный цикл/дату или повторите позже.</translation>
+    </message>
+    <message>
+        <source>No forecast step of DWD %1 matches the request.</source>
+        <translation>Ни один шаг прогноза DWD %1 не соответствует запросу.</translation>
+    </message>
+    <message>
+        <source>Probing DWD %1 %2z %3...</source>
+        <translation>Проверка DWD %1 %2z %3...</translation>
+    </message>
+    <message>
+        <source>Starting DWD %1 download (%2z cycle, %3)...</source>
+        <translation>Начало загрузки DWD %1 (цикл %2z, %3)...</translation>
+    </message>
+    <message>
+        <source>The selected area is outside the ICON-EU domain (23.5W - 62.5E, 29.5N - 70.5N).</source>
+        <translation>Выбранная область вне домена ICON-EU (23.5W - 62.5E, 29.5N - 70.5N).</translation>
+    </message>
+</context>
 </TS>
