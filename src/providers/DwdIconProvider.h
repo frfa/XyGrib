@@ -10,6 +10,7 @@ XyGrib: meteorological GRIB file viewer
 #include <QVector>
 #include <QStringList>
 #include <QPair>
+#include <functional>
 
 // DWD ICON-EU ("ICON-EU") and ICON global ("ICON") from DWD's open-data
 // "v1" tree. The fields are on the model's native grid and are interpolated
@@ -74,6 +75,11 @@ private:
     QNetworkReply *currentReply;
     QNetworkReply *probeReply;
     QNetworkReply *gridReply;
+    int retries = 0;   // of the current grid or field request
+    static constexpr int kTransferTimeoutMs = 30000;
+    static constexpr int kMaxRetries = 3;
+    static bool isTransient (QNetworkReply *reply);
+    void retryLater (std::function<void()> again);
 
     // Native grid -> regular lat/lon grid (cell centres: CLAT, CLON)
     IconRegridder regridder;
