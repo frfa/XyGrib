@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QHeaderView>
-#include <QDesktopWidget>
+#include <QScreen>
 
 #include "DialogBoxBase.h"
 #include "Metar.h"

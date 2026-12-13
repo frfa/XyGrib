@@ -20,13 +20,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define ANGLECONVERTER_DIALOG_H
 
 
-#include <QDialog>
 #include <QPushButton>
 
 #include "AngleConverterWidget.h"
+#include "../DialogBoxBase.h"
 
 class AngleConverterDialog :
-		public  QDialog
+		public  DialogBoxBase
 {
 Q_OBJECT
     public:

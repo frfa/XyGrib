@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define GRIBANIMATOR_H
 
 #include <QDialog>
+#include "DialogBoxBase.h"
 #include <QFrame>
 #include <QGridLayout>
 #include <QLabel>
@@ -103,7 +104,7 @@ class CreateAnimProgressBar : public QWidget
 };
 
 //=====================================================================================
-class GribAnimator : public QDialog
+class GribAnimator : public DialogBoxBase
 { Q_OBJECT
     public:
         GribAnimator (Terrain *terre);

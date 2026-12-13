@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.16)   # CMake 4 rejects < 3.5
+cmake_minimum_required (VERSION 3.16)   # Qt 6 needs 3.16; CMake 4 rejects < 3.5
 project (XyGrib)
 set(VERSION_MAJOR 1)
 set(VERSION_MINOR 3)
@@ -46,16 +46,8 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 set(CMAKE_FIND_FRAMEWORK LAST)
 
 # Find the QtWidgets library
-find_package(Qt5Widgets CONFIG REQUIRED)
-include_directories(${Qt5Widgets_INCLUDE_DIRS})
-find_package(Qt5Core CONFIG REQUIRED)
-find_package(Qt5Gui CONFIG REQUIRED)
-find_package(Qt5Network CONFIG REQUIRED)
-include_directories(${Qt5Network_INCLUDE_DIRS})
-find_package(Qt5PrintSupport CONFIG REQUIRED)
-include_directories(${Qt5PrintSupport_INCLUDE_DIRS})
-find_package(Qt5Xml CONFIG REQUIRED)
-include_directories(${Qt5Xml_INCLUDE_DIRS})
+find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui Network PrintSupport Xml Core5Compat)
+link_libraries(Qt6::Widgets Qt6::Network Qt6::PrintSupport Qt6::Xml Qt6::Core5Compat)
 
 find_library(LIBNOVA_LIBRARY
      NAMES "libnova.a" "libnova.so"

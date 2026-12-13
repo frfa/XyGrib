@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef DIALOGLOAD_GRIB_H
 #define DIALOGLOAD_GRIB_H
 
+#include <QElapsedTimer>
 #include <QDialog>
 #include <QFrame>
 #include <QGridLayout>
@@ -71,7 +72,7 @@ class DialogLoadGRIB : public DialogBoxBase
 		QString  savedFileName;
 		
         bool     loadInProgress;
-        QTime    timeLoad;
+        QElapsedTimer    timeLoad;
         QCursor  oldcursor;
         
         QDoubleSpinBox *sbNorth;
