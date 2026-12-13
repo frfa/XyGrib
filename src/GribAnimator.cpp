@@ -376,6 +376,7 @@ GribAnimator::~GribAnimator()
 
 //-------------------------------------------------------------------------------
 GribAnimator::GribAnimator (Terrain *terre)
+	: DialogBoxBase(nullptr)
 {
 	setModal(false);
 	setAttribute(Qt::WA_DeleteOnClose);

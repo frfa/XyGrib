@@ -19,11 +19,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cmath>
 
 #include <QApplication>
+#include <QTimer>
+#include <QKeyEvent>
 #include <QPushButton>
 #include <QGridLayout>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QMenu>
+#include <QGuiApplication>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QComboBox>
@@ -202,7 +205,7 @@ void MainWindow::InitActionsStatus ()
         }
     }
     if (quality < 0) {
-        QMessageBox::information (this,
+        Util::information (this,
             QString(tr("Error")),
             QString(tr("Maps not found.\n\n")
             		+tr("Check program installation."))
@@ -257,7 +260,9 @@ void MainWindow::connectSignals()
     connect(mb->acFile_Info_GRIB, SIGNAL(triggered()), this, SLOT(slotFile_Info_GRIB()));
 
 	connect(mb->acFile_Quit, SIGNAL(triggered()), this, SLOT(slotFile_Quit()));
-	connect(qApp, SIGNAL(aboutToQuit()), this, SLOT(slotFile_Quit()));
+	// Do not connect aboutToQuit to slotFile_Quit. aboutToQuit is emitted
+	// while the application is already shutting down; calling quit() again
+	// from it re-enters destruction and segfaults in libc on exit.
 
     //-------------------------------------------------------
     connect(mb->acMap_GroupQuality, SIGNAL(triggered(QAction *)),
@@ -480,7 +485,16 @@ mb->acMap_SelectMETARs->setVisible (false);	// TODO
 MainWindow::MainWindow (int w, int h, QWidget *parent)
     : QMainWindow (parent)
 {
-    setWindowIcon (QIcon (Util::pathImg("xyGrib_32.xpm")));
+    reply = nullptr;
+    // Sun icon used on Windows and macOS, in several sizes so the
+    // Linux taskbar/dock has a proper image.
+    QIcon icon;
+    icon.addFile(Util::pathImg("xyGrib_sun.png"));
+    icon.addFile(Util::pathImg("xyGrib_48.png"));
+    icon.addFile(Util::pathImg("xyGrib_64.png"));
+    icon.addFile(Util::pathImg("xyGrib_128.png"));
+    icon.addFile(Util::pathImg("xyGrib_256.png"));
+    setWindowIcon(icon);
 
     maintenanceToolLocation = findMaintenanceTool(); // needed before menubar creation as MaintenanceTool menu item is conditional
     menuBar = new MenuBar(this, (maintenanceToolLocation != ""));
@@ -548,6 +562,7 @@ MainWindow::MainWindow (int w, int h, QWidget *parent)
     //--------------------------------------------------
     setMenuBar   (menuBar);
     setStatusBar (statusBar);
+
 	
     //---------------------------------------------------------
 	// Menu popup : bouton droit de la souris
@@ -1341,7 +1356,7 @@ void MainWindow::slotOptions_Language()
 	if (lang != oldlang) {
 		Util::setSetting("appLanguage", lang);
 		if (lang == "fr")
-		{ QMessageBox::information (this,
+		{ Util::information (this,
 				QString("Changement de langue"),
 				QString("Langue : Français\n\n")
 				+ QString("Les modifications seront prises en compte\n")
@@ -1349,7 +1364,7 @@ void MainWindow::slotOptions_Language()
 				);
 		}
 		else {
-			QMessageBox::information (this,
+			Util::information (this,
 				QString("Application Language"),
 				QString("Language : "+lang+"\n\n")
 				+ QString("Please reload application to activate language.\n")
@@ -1599,7 +1614,7 @@ void MainWindow::slotHelp_Help() {
 
     return;
 
-    QMessageBox::information (this,
+    Util::information (this,
             tr("Help"),
             tr("Help is available at")
                +" https://github.com/opengribs/XyGrib/wiki/XyGrib-User-Manual"
@@ -1609,7 +1624,7 @@ void MainWindow::slotHelp_Help() {
 //-------------------------------------------------
 void MainWindow::slotHelp_APropos()
 {
-    QMessageBox::information (this,
+    Util::information (this,
             tr("About"),
             tr("XyGrib : GRIB files visualization")
             +"\n"+
@@ -1625,7 +1640,15 @@ void MainWindow::slotHelp_AProposQT() {
 }
 
 //-------------------------------------------------
+
 void MainWindow::slotFile_Quit() {
+    // Drop an in-flight version check so its reply cannot deliver into a
+    // half-destroyed MainWindow during shutdown.
+    if (reply) {
+        reply->abort();
+        reply->deleteLater();
+        reply = nullptr;
+    }
     QApplication::quit();
 }
 //-------------------------------------------------
@@ -1678,7 +1701,7 @@ void MainWindow::slotFile_Load_GRIB ()
 //-----------------------------------------------
 void MainWindow::slotModelRectChanged(int sel)
 {
-//    QMessageBox::information(this, "Testing", QString("Selection was: %1").arg(sel));
+//    Util::information(this, "Testing", QString("Selection was: %1").arg(sel));
     if (sel == 0){
         terre->showSpecialZone(false);
         terre->slotMustRedraw();
@@ -1736,7 +1759,7 @@ void MainWindow::slotFile_Info_GRIB ()
 {
 	GriddedPlotter *plotter = terre->getGriddedPlotter();
     if (!plotter || !plotter->isReaderOk())    {
-        QMessageBox::information (this,
+        Util::information (this,
             tr("File information"),
             tr("File not loaded."));
 		return;
@@ -1744,7 +1767,7 @@ void MainWindow::slotFile_Info_GRIB ()
 	GriddedReader *reader = plotter->getReader();
 	GriddedRecord *record = reader->getFirstRecord();
     if (!record)    {
-        QMessageBox::information (this,
+        Util::information (this,
             tr("File information"),
             tr("Data error."));
 		return;
@@ -1829,7 +1852,7 @@ void MainWindow::slotFile_Info_GRIB ()
 					.arg(Util::formatDateTimeLong(reader->getFirstDate()));
 	//DBGQS(msg);
 	//--------------------------------------------------------------
-	QMessageBox::information (this,
+	Util::information (this,
 		tr("GRIB file information"),
 		msg );
 }
@@ -1907,7 +1930,7 @@ void MainWindow::slotChangeSkin(bool b)
     } else {
         Util::setSetting("showDarkSkin", false);
     }
-    QMessageBox::information(this,tr("Change Skin"),
+    Util::information(this,tr("Change Skin"),
                              tr("For skin change to take effect XyGrib needs to be restarted"));
 
 }
@@ -1951,7 +1974,7 @@ void MainWindow::slotMouseClicked(QMouseEvent * e)
 			}
             break;
         }
-        case Qt::MidButton :   // Centre la carte sur le point
+        case Qt::MiddleButton :   // Centre la carte sur le point
             proj->setCentralPixel(e->x(), e->y());
             terre->setProjection(proj);
             break;
@@ -2565,15 +2588,22 @@ void MainWindow::checkUpdates()
 //-----------------------------------------------------
 void MainWindow::slotCheckForUpdates()
 {
-    QObject::sender();
-    QString page = "/getversion.php";
-    QNetworkRequest request = Util::makeNetworkRequest("http://"+Util::getServerName()+page);
-    reply = networkManager->get(request);
-    connect (reply, SIGNAL(error(QNetworkReply::NetworkError)),
-                    this, SLOT(slotNetworkError (QNetworkReply::NetworkError)));
-    connect (reply, SIGNAL(finished()),
-             this, SLOT(slotFinished ()));
-
+    // Resolve the host off the main thread. QNetworkAccessManager::get()
+    // does the lookup with the blocking getaddrinfo, so a slow or blocked
+    // DNS for the update server froze the UI for the resolver timeout
+    // (~15s) and the compositor showed a busy cursor the whole time.
+    const QString host = Util::getServerName();
+    QHostInfo::lookupHost(host, this, [this, host](const QHostInfo &info) {
+        if (info.error() != QHostInfo::NoError)
+            return;
+        QNetworkRequest request = Util::makeNetworkRequest("http://"+host+"/getversion.php");
+        request.setTransferTimeout(4000);
+        reply = networkManager->get(request);
+        connect(reply, &QNetworkReply::errorOccurred,
+                        this, &MainWindow::slotNetworkError);
+        connect (reply, SIGNAL(finished()),
+                 this, SLOT(slotFinished ()));
+    });
 }
 
 
@@ -2673,7 +2703,7 @@ void MainWindow::slotFinished()
     else
     {
         if (!startCheckUpdateFlag)
-            QMessageBox::information(this,tr("Version is up to date"),
+            Util::information(this,tr("Version is up to date"),
                                      tr("You have version") +" " +thisVer+" "
                                      +tr("which is the most current version"));
 

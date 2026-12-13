@@ -1,3 +1,4 @@
+#include <algorithm>
 
 #include "SkewT.h"
 
@@ -209,11 +210,11 @@ void SkewTWindow::actionsCommonSlot ()
 		{
 			QPainter painter;
 			painter.begin(&printer);
-			double xscale = printer.pageRect().width()/double(skewt->width());
-			double yscale = printer.pageRect().height()/double(skewt->height());
+			double xscale = printer.pageRect(QPrinter::DevicePixel).width()/double(skewt->width());
+			double yscale = printer.pageRect(QPrinter::DevicePixel).height()/double(skewt->height());
 			double scale = qMin(xscale, yscale);
-			painter.translate(printer.paperRect().x() + printer.pageRect().width()/2,
-								printer.paperRect().y() + printer.pageRect().height()/2);
+			painter.translate(printer.paperRect(QPrinter::DevicePixel).x() + printer.pageRect(QPrinter::DevicePixel).width()/2,
+								printer.paperRect(QPrinter::DevicePixel).y() + printer.pageRect(QPrinter::DevicePixel).height()/2);
 			painter.scale(scale, scale);
 			painter.translate(-skewt->width()/2, -skewt->height()/2);
 			skewt->setPrinterRendering (true);
@@ -340,7 +341,7 @@ void SkewTWindow::saveFileSYLK (SylkFile &slk)
 		if (allwind.ok() && !allAlts.contains(allwind.hpa))
 			allAlts << allwind.hpa;
 	}
-	qSort (allAlts);
+	std::sort(allAlts.begin(), allAlts.end());
 	
 	col = 1;
 	slk.addCell (lig, col++, "Altitude (hPa)");

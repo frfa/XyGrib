@@ -26,8 +26,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // POI_Editor: Constructor for edit and create a new POI
 //-------------------------------------------------------
 AngleConverterDialog::AngleConverterDialog (QWidget *parentWindow)
-	: QDialog(parentWindow)
+	: DialogBoxBase(parentWindow)
 {
+	setWindowTitle(tr("Angle converter"));
 	angleConverterWidget = new AngleConverterWidget(this);
 	assert(angleConverterWidget);
 	btClose = new QPushButton(tr("Close"), this);

@@ -109,7 +109,7 @@ void LegacyProxyProvider::startDownload(const GribRequestParams &params)
     QNetworkRequest request = Util::makeNetworkRequest("http://" + Util::getServerName() + page);
     reply_step1 = networkManager->get(request);
     connect(reply_step1, SIGNAL(downloadProgress(qint64,qint64)), this, SLOT(downloadProgress(qint64,qint64)));
-    connect(reply_step1, SIGNAL(error(QNetworkReply::NetworkError)), this, SLOT(slotNetworkError(QNetworkReply::NetworkError)));
+    connect(reply_step1, &QNetworkReply::errorOccurred, this, &LegacyProxyProvider::slotNetworkError);
     connect(reply_step1, SIGNAL(finished()), this, SLOT(slotFinished_step1()));
 }
 
@@ -149,7 +149,7 @@ void LegacyProxyProvider::slotFinished_step1()
             QNetworkRequest request = Util::makeNetworkRequest(fileName);
             reply_step2 = networkManager->get(request);
             connect(reply_step2, SIGNAL(downloadProgress(qint64,qint64)), this, SLOT(downloadProgress(qint64,qint64)));
-            connect(reply_step2, SIGNAL(error(QNetworkReply::NetworkError)), this, SLOT(slotNetworkError(QNetworkReply::NetworkError)));
+            connect(reply_step2, &QNetworkReply::errorOccurred, this, &LegacyProxyProvider::slotNetworkError);
             connect(reply_step2, SIGNAL(finished()), this, SLOT(slotFinished_step2()));
         } else {
             QString m = jsondata["message"].toString();

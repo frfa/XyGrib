@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QComboBox>
 #include <QGroupBox>
 #include <QDialog>
+#include "../DialogBoxBase.h"
 #include <QPushButton>
 #include <QCheckBox>
 
@@ -39,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "ui_PoiEditorDialog.h"
 
 class POI_Editor :
-		public  QDialog,
+		public  DialogBoxBase,
 		private Ui_PoiEditorDialog
 {
 Q_OBJECT

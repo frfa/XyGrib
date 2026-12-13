@@ -110,44 +110,33 @@ void Terrain::updateGraphicsParameters()
 }
 //-------------------------------------------------------
 void Terrain::createCrossCursor ()
-{            
+{
 	//---------------------------------------------------
-	// Define new cross cursor, more visible
+	// Cross cursor with a transparent background.
+	// The 2021 Wayland workaround filled a QPixmap with Qt::color0 (black)
+	// and relied on a mask. On Wayland the mask is often ignored, so the
+	// whole 32x32 square showed as a black background behind the cross.
+	// Draw into an ARGB pixmap instead: transparent everywhere except the
+	// cross, with a white halo so it stays visible on any map colour.
 	//---------------------------------------------------
-/*		* B=1 and M=1 gives black.
-		* B=0 and M=1 gives white.
-		* B=0 and M=0 gives transparent.
-		* B=1 and M=0 gives an XOR'd result.*/
-    QPixmap *crossBits = new QPixmap(32,32);
-	QBitmap *crossMask = new QBitmap(32,32);
-    crossBits->fill(Qt::color0);
- 	crossMask->clear();
-	QPainter pb (crossBits);
-	QPainter pm (crossMask);
-	QPen pen1(Qt::color1);
-	pen1.setWidth(1);
-	pb.setPen(pen1);
-	pb.drawLine(6,16, 26,16);
-	pb.drawLine(16,6, 16,26);
-	pm.setPen(pen1);
-	 // black
-	pm.drawLine(6,16, 26,16);
-	pm.drawLine(16,6, 16,26);
-	// white
-	pm.drawLine(6,15, 26,15);
-	pm.drawLine(6,17, 26,17);
-	
-	pm.drawLine(15,6, 15,26);
-	pm.drawLine(17,6, 17,26);
-	
-	pb.end();
-	pm.end();
+    QPixmap cross(32, 32);
+    cross.fill(Qt::transparent);
+    QPainter p(&cross);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    // white halo
+    p.setPen(QPen(Qt::white, 3));
+    p.drawLine(6, 16, 26, 16);
+    p.drawLine(16, 6, 16, 26);
+    // black cross
+    p.setPen(QPen(Qt::black, 1));
+    p.drawLine(6, 16, 26, 16);
+    p.drawLine(16, 6, 16, 26);
+    p.end();
 
-    crossBits->setMask(*crossMask);
-    myCrossCursor = QCursor(*crossBits);
-    
+    myCrossCursor = QCursor(cross, 16, 16);
+
     int v = 180;
-    selectColor     = QColor(v,v,v);
+    selectColor = QColor(v, v, v);
     setCursor(myCrossCursor);
 }
 
@@ -912,9 +901,9 @@ void  Terrain::keyReleaseEvent (QKeyEvent *e)
 void  Terrain::wheelEvent(QWheelEvent * e)
 {
 //printf("wheelEvent\n");
-    double k = 1 + .002 * e->delta();
+    double k = 1 + .002 * e->angleDelta().y();
 	
-    if (e->delta() != 0)
+    if (e->angleDelta().y() != 0)
 		deltaZoomWheel *= k;
     else {
         e->ignore();

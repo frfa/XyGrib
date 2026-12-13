@@ -67,6 +67,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define DBGQRect(...)
 #endif
 
+class QTranslator;
+
 class Util : public QObject
 {
     Q_OBJECT
@@ -88,6 +90,9 @@ class Util : public QObject
 	
 	static QString pathImg (const char *fname) {return pathData()+"data/img/"+fname;}
     static QString pathTr  (QString lang)   {return pathData()+"data/tr/xyGrib_"+lang;}
+    // Qt's own translations (standard dialogs): qt_<lang> or qtbase_<lang>,
+    // from Qt's folder or one shipped next to the program. Returns the file.
+    static QString loadQtTranslation (QTranslator &tr, const QString &lang);
 	static QString getServerName ();
 
     static void     setSettings (const QHash <QString, QVariant> &h);
@@ -96,6 +101,11 @@ class Util : public QObject
 	static bool     isDirWritable (const QDir &dir);
 	static void     setApplicationProxy ();
     static QNetworkRequest makeNetworkRequest (const QString& url);
+    // On Wayland (GNOME), QMessageBox transient dialogs often cannot be
+    // dragged. These helpers promote them to regular windows so they can.
+    static void information (QWidget *parent, const QString &title, const QString &text);
+    static void warning (QWidget *parent, const QString &title, const QString &text);
+    static void critical (QWidget *parent, const QString &title, const QString &text);
 	
     //-------------------------------------------------
     static QString formatDateLong  (time_t t, bool localTime=true);
