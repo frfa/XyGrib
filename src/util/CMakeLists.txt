@@ -4,6 +4,7 @@ Orthodromie.h
 Settings.h
 SylkFile.h
 Util.h
+WaylandDialogs.h
 zuFile.h
 )
 
@@ -12,6 +13,7 @@ Font.cpp
 Orthodromie.cpp
 Settings.cpp
 Util.cpp
+WaylandDialogs.cpp
 zuFile.cpp
 )
 
