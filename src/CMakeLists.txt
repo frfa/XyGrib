@@ -114,6 +114,7 @@ MapDrawer.cpp
 MenuBar.cpp
 Metar.cpp
 MeteoTable.cpp
+SelfTest.cpp
 MeteoTableWidget.cpp
 MeteotableOptionsDialog.cpp
 SkewT.cpp

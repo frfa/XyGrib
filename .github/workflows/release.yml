@@ -1,0 +1,63 @@
+name: release
+
+# Push a v tag and the platform builds run and attach their packages to a
+# GitHub release for that tag:
+#
+#     git tag v1.3.1 && git push origin v1.3.1
+#
+# The builds are the same workflows that run on every branch push, called
+# rather than copied, so a release ships what CI has been testing.
+#
+# Cost: standard GitHub-hosted runners (including windows-11-arm and
+# macos-15) are free and unlimited for public repositories, and release
+# files do not count towards Actions storage. Build artifacts are kept for
+# 7 days only.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write         # to create the release and upload to it
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+  macos:
+    uses: ./.github/workflows/macos.yml
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  fedora:
+    uses: ./.github/workflows/fedora.yml
+
+  publish:
+    needs: [linux, macos, windows, fedora]
+    runs-on: ubuntu-latest
+    steps:
+      # A called workflow shares the run, so every package the jobs uploaded
+      # is here, one directory per artifact.
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          mkdir -p release
+          find artifacts -path '*/XyGrib-*' -type f \( -name '*.AppImage' -o -name '*.dmg' -o -name '*.zip' -o -name '*.rpm' \) \
+               -exec cp {} release/ \;
+          ls -l release
+          [ "$(ls release | wc -l)" -eq 6 ] || { echo "expected 6 packages"; exit 1; }
+          # a re-run for the same tag replaces the files
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            # v1.4.0-beta1, v1.4.0-rc1, ...: a pre-release, never shown as "Latest"
+            case "$TAG" in *-*) PRE=--prerelease ;; *) PRE= ;; esac
+            gh release create "$TAG" release/* --title "XyGrib $TAG" --generate-notes $PRE
+          fi

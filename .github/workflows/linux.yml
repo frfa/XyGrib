@@ -1,0 +1,99 @@
+name: linux
+
+# XyGrib as an AppImage for x86_64 and arm64 Linux. The AppImage carries Qt
+# and every non-system library, so one file runs on most distributions with
+# a glibc at least as new as the build machine's: built on Ubuntu 24.04
+# (glibc 2.39), it runs on Ubuntu 24.04, Debian 13, Fedora 40 and newer.
+# Packaging: ci/linux-appimage.sh.
+
+on:
+  # pushes and pull requests go through ci.yml, tags through release.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      online:
+        description: 'Self-test downloads from GFS, ICON and ECMWF too'
+        type: boolean
+        default: false
+
+jobs:
+  appimage:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04,     arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update -qq
+          # Qt itself comes next, from the official binaries (Ubuntu 24.04
+          # has Qt 6.4), the same version as on Windows and macOS.
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3-pip \
+            libproj-dev libnova-dev libopenjp2-7-dev libpng-dev libbz2-dev \
+            zlib1g-dev libaec-dev file weston xvfb xauth
+
+      - name: Install Qt 6.12.1
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          modules: 'qt5compat'
+          cache: true
+
+      # On ARM64 Linux a plain char is unsigned; on x86 (and on ARM64 macOS
+      # and Windows) it is signed. The GRIB readers are old byte-level code
+      # written and tested on x86, so keep x86's choice there.
+      - name: Build
+        run: |
+          FLAGS=""
+          [ "$ARCH" = aarch64 ] && FLAGS="-fsigned-char"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_TRANSLATIONS=OFF \
+            -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS"
+          cmake --build build
+
+      - name: Package the AppImage
+        run: QMAKE=$(command -v qmake) ci/linux-appimage.sh build dist
+
+      # The same checks as on Windows and macOS (src/SelfTest.h), under
+      # Wayland and under X11, from a clean home folder: data, translations,
+      # TLS, the test GRIB file, the map and the meteotable.
+      - name: Self-test (Wayland and X11)
+        timeout-minutes: 30
+        run: |
+          app=$(realpath dist/*.AppImage)
+          opt=${{ inputs.online && '-selftest-online' || '' }}
+          ok=0
+          ci/selftest/run-linux.sh "$app" "$RUNNER_TEMP/selftest-linux-$ARCH" wayland $opt || ok=1
+          ci/selftest/run-linux.sh "$app" "$RUNNER_TEMP/selftest-linux-$ARCH-x11" x11 $opt || ok=1
+          grep -q '"qpaPlatform": "wayland' "$RUNNER_TEMP/selftest-linux-$ARCH/report.json" \
+            || { echo "did not run as a Wayland client"; ok=1; }
+          exit $ok
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-linux-${{ env.ARCH }}
+          path: ${{ runner.temp }}/selftest-linux-${{ env.ARCH }}
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-linux-${{ env.ARCH }}-x11
+          path: ${{ runner.temp }}/selftest-linux-${{ env.ARCH }}-x11
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XyGrib-linux-${{ env.ARCH }}
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7

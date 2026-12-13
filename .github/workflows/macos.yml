@@ -1,0 +1,85 @@
+name: macos
+
+# XyGrib.app in a .dmg for Apple silicon Macs, built with Homebrew's Qt 6.
+# Homebrew bottles target the runner's macOS, so the app needs macOS 26
+# (Tahoe) or later. Intel Macs: Homebrew has qt@6
+# bottles only for macOS 14 on Intel, and GitHub has no Intel macOS 14 runner.
+
+on:
+  # pushes and pull requests go through ci.yml, tags through release.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      online:
+        description: 'Self-test downloads from GFS, ICON and ECMWF too'
+        type: boolean
+        default: false
+
+jobs:
+  app:
+    runs-on: macos-26
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the build dependencies
+        run: |
+          brew update -q
+          brew install qt@6 qtsvg proj libnova openjpeg libpng libaec ninja
+
+      - name: Build
+        run: |
+          BREW=$(brew --prefix)
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_TRANSLATIONS=OFF \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6);$BREW" \
+            -DLIBNOVA_LIBRARY="$(brew --prefix libnova)/lib/libnova.dylib" \
+            -DLIBNOVA_INCLUDE_DIR="$(brew --prefix libnova)/include" \
+            -DOPENJPEG_LIBRARIES="$(brew --prefix openjpeg)/lib/libopenjp2.dylib" \
+            -DOPENJPEG_INCLUDE_DIR="$(ls -d "$(brew --prefix openjpeg)"/include/openjpeg-*)"
+          cmake --build build
+
+      - name: Bundle into a .dmg
+        run: ci/macos-bundle.sh build dist
+
+      # The same checks as on Linux and Windows (src/SelfTest.h), from a
+      # clean home folder and another directory, so the data must come from
+      # inside the bundle.
+      - name: Self-test
+        timeout-minutes: 20
+        run: |
+          out=$RUNNER_TEMP/selftest-macos-arm64
+          echo "SELFTEST_DIR=$out" >> "$GITHUB_ENV"
+          app=$(cd dist && pwd)/XyGrib.app; grib=$PWD/ci/selftest/test.grib2
+          opt=${{ inputs.online && '-selftest-online' || '' }}
+          export HOME=$(mktemp -d)
+          # macOS finds the home folder from the account, not from $HOME;
+          # this is the variable it honours (settings: ~/Library/Preferences)
+          export CFFIXED_USER_HOME=$HOME
+          cd "$(mktemp -d)"
+          set +e
+          "$app/Contents/MacOS/XyGrib" -Ini:appLanguage=en "-selftest:$out" "-selftest-grib:$grib" $opt > selftest.log 2>&1 &
+          pid=$!
+          for i in $(seq 1000); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          kill $pid 2>/dev/null
+          wait $pid; rc=$?
+          set -e
+          grep "^selftest:" selftest.log || tail -40 selftest.log
+          cp selftest.log "$out/" || true
+          test -f "$out/report.json" || { echo "no report written"; exit 1; }
+          [ $rc -eq 0 ] || { echo "self-test failed (exit code $rc)"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-macos-arm64
+          path: ${{ env.SELFTEST_DIR }}
+          if-no-files-found: warn
+
+      # One file: GitHub's artifact zip would break the symlinks and the
+      # signature of a bare .app.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XyGrib-macos-arm64
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7

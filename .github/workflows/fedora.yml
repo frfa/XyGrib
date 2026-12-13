@@ -1,0 +1,89 @@
+name: fedora
+
+# Fedora RPM, built on Fedora against Fedora's own Qt 6 and OpenSSL 4 (the
+# AppImage brings its own OpenSSL 3), then installed
+# in a clean Fedora and self-tested under Wayland and X11.
+
+on:
+  # pushes and pull requests go through ci.yml, tags through release.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      online:
+        description: 'Self-test downloads from GFS, ICON and ECMWF too'
+        type: boolean
+        default: false
+
+jobs:
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Tools
+        run: dnf -y -q install git rpm-build rpmdevtools dnf-plugins-core
+
+      - uses: actions/checkout@v4
+
+      - name: Build the RPM
+        run: |
+          set -e
+          git config --global --add safe.directory "$PWD"
+          . /etc/os-release; echo "== $PRETTY_NAME"
+          v() { sed -n "s/^set(VERSION_$1 \([0-9]*\)).*/\1/p" CMakeLists.txt; }
+          ver=$(v MAJOR).$(v MINOR).$(v PATCH)
+          rel=0.${GITHUB_RUN_NUMBER}.git$(git rev-parse --short HEAD)
+          mkdir -p ~/rpmbuild/SOURCES
+          git archive --prefix=xygrib-$ver/ -o ~/rpmbuild/SOURCES/xygrib-$ver.tar.gz HEAD
+          dnf -y -q builddep --define "xyversion $ver" ci/fedora/xygrib.spec
+          rpmbuild -ba --define "xyversion $ver" --define "xyrelease $rel" ci/fedora/xygrib.spec
+          mkdir -p dist
+          cp ~/rpmbuild/RPMS/*/xygrib-$ver-*.rpm dist/
+          ls -l dist
+          rpm -qp --requires dist/*.rpm | grep -iE "ssl|crypto|qt6" | sort -u
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XyGrib-fedora-x86_64
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  selftest:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [wayland, x11]
+    steps:
+      - name: Tools
+        run: |
+          # container images install English files only; a desktop has all
+          # languages (Qt's dialog translations are language files)
+          rm -f /etc/rpm/macros.image-language-conf
+          sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf 2>/dev/null || true
+          dnf -y -q install git weston xorg-x11-server-Xvfb dejavu-sans-fonts \
+              mesa-dri-drivers procps-ng >/dev/null
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: XyGrib-fedora-x86_64
+          path: rpm
+      - name: Install the RPM
+        run: |
+          dnf -y -q install ./rpm/*.rpm
+          rpm -q --requires xygrib | grep -iE "ssl|crypto" || true
+          ldd /usr/bin/XyGrib | grep -iE "ssl|crypto|Qt6Network" || true
+      - name: Self-test (${{ matrix.mode }})
+        timeout-minutes: 25
+        run: |
+          suffix=${{ matrix.mode == 'x11' && '-x11' || '' }}
+          echo "SUFFIX=$suffix" >> "$GITHUB_ENV"
+          ci/selftest/run-linux.sh XyGrib "$RUNNER_TEMP/selftest-fedora-x86_64$suffix" ${{ matrix.mode }} \
+              ${{ inputs.online && '-selftest-online' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-fedora-x86_64${{ env.SUFFIX }}
+          path: ${{ runner.temp }}/selftest-fedora-x86_64${{ env.SUFFIX }}
+          if-no-files-found: warn

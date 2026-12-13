@@ -5,6 +5,7 @@ Settings.h
 SylkFile.h
 Util.h
 WaylandDialogs.h
+AppImageIntegration.h
 zuFile.h
 )
 
@@ -14,6 +15,7 @@ Orthodromie.cpp
 Settings.cpp
 Util.cpp
 WaylandDialogs.cpp
+AppImageIntegration.cpp
 zuFile.cpp
 )
 

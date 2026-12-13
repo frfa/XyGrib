@@ -23,6 +23,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTimer>
 #include <QWindow>
 #include "WaylandDialogs.h"
+#include "SelfTest.h"
+#include "AppImageIntegration.h"
 #include <QIcon>
 #include <QTranslator>
 #include <QTime>
@@ -51,13 +53,16 @@ int main (int argc, char *argv[])
     // Movable modal dialogs on Wayland (see WaylandDialogs.h)
     WaylandDialogs::install();
     // Lets GNOME/Wayland match the window to the desktop file so the
-    // dock uses the Icon= entry instead of the tiny window icon. In an
+    // dock uses the Icon= entry instead of the tiny window icon. In the
     // AppImage the app id comes from the organisation domain instead
-    // (org.opengribs.XyGrib); setting a desktop file name there was
-    // reported to make the portal registration fail ("Connection already
-    // associated with an application ID").
+    // (org.opengribs.XyGrib), matching the launcher AppImageIntegration
+    // writes; setting a desktop file name there was reported to make the
+    // portal registration fail ("Connection already associated with an
+    // application ID").
     if (qEnvironmentVariableIsEmpty("APPIMAGE"))
         app.setDesktopFileName("xygrib");
+    else
+        AppImageIntegration::run();
     // Application-wide icon (sun, same as Windows/macOS). The window
     // icon is set later; this covers the taskbar before the window exists.
     {
@@ -148,6 +153,17 @@ int main (int argc, char *argv[])
 		else if (str == "-sw")
 		{
 			shiftsWindow = true;
+		}
+		else if (str == "-exit")
+		{
+			// Quit as soon as the event loop starts. Used by the Valgrind
+			// CI job so it sees a full construct/destroy cycle.
+			QTimer::singleShot(0, &app, &QApplication::quit);
+		}
+		else if (SelfTest::parseOption(str))
+		{
+			// test modes for CI (see SelfTest.h); no file opened at start
+			openLatestGribFile = false;
 		}
     }
 
@@ -356,9 +372,13 @@ int main (int argc, char *argv[])
     }
 
 
+    // -selftest / -check-* modes (CI), see SelfTest.h
+    SelfTest::start(win);
 
     // Check for a new version once the window is up and idle (the lookup
     // runs off the main thread, see MainWindow::slotCheckForUpdates).
+    // (not in the self-test: a "new version" message box would wait for a click)
+    if (!SelfTest::active())
         QTimer::singleShot(1500, win, [win]() { win->checkUpdates(); });
 
     return QApplication::exec();
