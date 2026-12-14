@@ -43,6 +43,9 @@ class DialogLoadGRIB : public DialogBoxBase
         ~DialogLoadGRIB ();
         
         void setZone (double x0, double y0, double x1, double y1);
+        // Area requested for fileName, if it is the last download
+        static bool getDownloadedArea (const QString& fileName,
+                                       double *x0, double *y0, double *x1, double *y1);
 		
 		static QString getFile (QNetworkAccessManager *manager, QWidget *parent,
 						double x0, double y0, double x1, double y1);

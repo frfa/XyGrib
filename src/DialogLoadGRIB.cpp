@@ -36,6 +36,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 DialogLoadGRIB *globalDial;
 
 //-------------------------------------------------------------------------------
+// Last saved download and the area it was requested for
+static QString lastFile;
+static double  lastX0, lastY0, lastX1, lastY1;
+
+bool DialogLoadGRIB::getDownloadedArea (const QString& fileName,
+                        double *x0, double *y0, double *x1, double *y1)
+{
+    if (lastFile.isEmpty() || fileName != lastFile)
+        return false;
+    *x0 = lastX0;   *y0 = lastY0;
+    *x1 = lastX1;   *y1 = lastY1;
+    return true;
+}
+//-------------------------------------------------------------------------------
 QString DialogLoadGRIB::getFile (QNetworkAccessManager *netManager, QWidget *parent,
 						double x0, double y0, double x1, double y1)
 {
@@ -261,6 +275,9 @@ void DialogLoadGRIB::slotGribDataReceived (QByteArray *content, QString fileName
             btCancel->setText(tr("Cancel"));
             btOK->setEnabled(true);
 			savedFileName = fileName;
+			lastFile = fileName;
+			lastX0 = xmin;   lastY0 = ymin;
+			lastX1 = xmax;   lastY1 = ymax;
             accept();
         }
         else {
