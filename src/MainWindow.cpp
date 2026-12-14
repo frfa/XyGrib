@@ -1690,9 +1690,12 @@ void MainWindow::slotFile_Open()
 void MainWindow::slotFile_Load_GRIB ()
 {
     double x0, y0, x1, y1;
-    if ( terre->getSelectedRectangle (&x0,&y0, &x1,&y1)
-		 || terre->getGribFileRectangle (&x0,&y0, &x1,&y1) )
+    bool selected = terre->getSelectedRectangle (&x0,&y0, &x1,&y1);
+    if ( selected || terre->getGribFileRectangle (&x0,&y0, &x1,&y1) )
     {
+        // The extent of a downloaded file includes the crop margin
+        if (!selected)
+            DialogLoadGRIB::getDownloadedArea (gribFileName, &x0,&y0, &x1,&y1);
 //        DBG("Rect is: %f, %f,   %f, %f", x0, y0, x1, y1);
 
         // open the grib download dialog
