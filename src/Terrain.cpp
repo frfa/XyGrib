@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Orthodromie.h"
 #include "Font.h"
 #include "DataQString.h"
+#include <cmath>
 
 //---------------------------------------------------------
 // Constructeur
@@ -900,8 +901,11 @@ void  Terrain::keyReleaseEvent (QKeyEvent *e)
 //---------------------------------------------------------
 void  Terrain::wheelEvent(QWheelEvent * e)
 {
-//printf("wheelEvent\n");
-    double k = 1 + .002 * e->angleDelta().y();
+    // 1.24 per notch (120 units), as before for zooming in. Not linear
+    // (1 + .002*delta): one event can carry several notches (fast wheel,
+    // Android, trackpads), and from -500 on the factor was <= 0, which
+    // reset the map to the whole earth.
+    double k = std::pow(1.24, e->angleDelta().y() / 120.0);
 	
     if (e->angleDelta().y() != 0)
 		deltaZoomWheel *= k;
