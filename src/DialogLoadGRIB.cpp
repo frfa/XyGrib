@@ -413,9 +413,8 @@ void DialogLoadGRIB::updateParameters ()
     days       = cbDays->currentText().toInt();
     cycle      = cbRunCycle->currentData().toString();
 
-    if (xmin > xmax) {
-        tmp = xmin;   xmin = xmax;   xmax = tmp;
-    }
+    if (xmax < xmin)    // the area crosses 180 degrees
+        xmax += 360;
     if (ymin > ymax) {    // inverted Y scale (90 = north) ???
         tmp = ymin;   ymin = ymax;   ymax = tmp;
     }
@@ -1763,6 +1762,20 @@ void DialogLoadGRIB::setZone (double x0, double y0, double x1, double y1)
     if (y0 > y1)  { tmp=y0; y0=y1; y1=tmp; }
 //    DBG("After checking x0 > x1 etc: %f, %f,   %f, %f", x0, y0, x1, y1);
 
+    // Show longitudes in -180..180. An area crossing 180 degrees
+    // is displayed with West greater than East.
+    double width = x1 - x0;
+    if (width >= 359) {
+        x0 = -180;
+        x1 = 180;
+    }
+    else {
+        x0 -= 360 * floor((x0 + 180) / 360);
+        x1 = x0 + width;
+        if (x1 > 180)
+            x1 -= 360;
+    }
+
     sbNorth->setValue ( y1 );
     sbSouth->setValue ( y0 );
     sbWest->setValue  ( x0 );
@@ -1803,14 +1816,14 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
     sbWest = new QDoubleSpinBox(this);
     assert(sbWest);
     sbWest->setDecimals(2);
-    sbWest->setMinimum(-360);
-    sbWest->setMaximum(360);
+    sbWest->setMinimum(-180);
+    sbWest->setMaximum(180);
 //    sbWest->setSuffix(tr(" °E"));
     sbEast = new QDoubleSpinBox(this);
     assert(sbEast);
     sbEast->setDecimals(2);
-    sbEast->setMinimum(-360);
-    sbEast->setMaximum(360);
+    sbEast->setMinimum(-180);
+    sbEast->setMaximum(180);
 //    sbEast->setSuffix(tr(" °E"));
 
     //model combobox
