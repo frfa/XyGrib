@@ -111,6 +111,15 @@ void MeteoFranceProvider::slotFileFinished()
 
     if (currentReply && currentReply->error() == QNetworkReply::NoError) {
         QByteArray chunk = currentReply->readAll();
+        // The server may answer 200 with an HTML page instead of GRIB data
+        if (!chunk.startsWith("GRIB")) {
+            currentReply->deleteLater();
+            currentReply = nullptr;
+            accumulatedGribData.clear();
+            emit signalGribLoadError(tr("Météo-France did not return GRIB data for step +%1h.")
+                                         .arg(forecastHours[currentStepIndex]));
+            return;
+        }
         accumulatedGribData.append(chunk);
     }
 
