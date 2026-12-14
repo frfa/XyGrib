@@ -1442,7 +1442,7 @@ zuint GribRecord::periodSeconds(zuchar unit,zuchar P1,zuchar P2,zuchar range) {
         res = 0;
         ok = false;
     }
-    debug("id=%d: PDS (time range) b21=%d P1=%d P2=%d",id,range,P1,P2);
+    grib_debug("id=%d: PDS (time range) b21=%d P1=%d P2=%d",id,range,P1,P2);
     dur = 0;
     switch (range) {
         case 0:

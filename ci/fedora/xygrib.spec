@@ -40,7 +40,11 @@ other models.
 %autosetup -n xygrib-%{version}
 
 %build
-%cmake -G Ninja -DGNU_PACKAGE=ON -DGEN_TRANSLATIONS=OFF
+# Release, as on the other platforms: Fedora's cmake macro passes the
+# release flags, which CMake otherwise reports as unused (and a Fortran
+# one, which a C/C++ project never uses: --no-warn-unused-cli). No percent
+# signs in comments here: RPM expands macros even inside them.
+%cmake -G Ninja -DCMAKE_BUILD_TYPE=Release --no-warn-unused-cli -DGNU_PACKAGE=ON -DGEN_TRANSLATIONS=OFF
 %cmake_build
 
 %install

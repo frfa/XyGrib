@@ -1230,7 +1230,7 @@ void GribReader::createListDates()
 //-------------------------------------------------------------------------------
 void GribReader::openFilePriv (const QString& fname, int nbrecs)
 {
-//     debug("Open file: %s", fname.c_str());
+//     grib_debug("Open file: %s", fname.c_str());
     fileName = fname;
     ok = false;
     clean_all_vectors();
