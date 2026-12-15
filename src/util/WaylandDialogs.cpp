@@ -17,6 +17,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
 #include "WaylandDialogs.h"
+#include <QTimer>
+#include <QPointer>
 
 #include <QAction>
 #include <QApplication>
@@ -143,8 +145,21 @@ bool WaylandDialogs::eventFilter(QObject *obj, QEvent *ev)
                 stack.removeAt(i);
                 w->setWindowModality(m);
                 w->setAttribute(Qt::WA_SetWindowModality, explicitModality);
-                if (QWidget *next = modalDialog())
-                    next->activateWindow();
+                // Give the focus back to the dialog underneath, but only
+                // once this event is over and only if it is still open and
+                // not focused already. On Wayland activateWindow() asks the
+                // compositor for an activation token; GNOME shows the busy
+                // cursor until it is used, for up to 15 s. After a GRIB
+                // download the save dialog and the download dialog close at
+                // once, and the activation of the closing dialog was never
+                // used: busy cursor after loading the file.
+                if (QWidget *next = modalDialog()) {
+                    QPointer<QWidget> pn(next);
+                    QTimer::singleShot(0, next, [pn]() {
+                        if (pn && pn->isVisible() && !pn->isActiveWindow())
+                            pn->activateWindow();
+                    });
+                }
                 break;
             }
         }
