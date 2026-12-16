@@ -2,6 +2,7 @@
 #define GRIBCROPPER_H
 
 #include <QByteArray>
+#include <QVector>
 
 // Client-side crop of GRIB2 data to the requested area.
 //
@@ -14,6 +15,12 @@ namespace GribCropper {
 
 QByteArray cropToArea(const QByteArray &data,
                       double west, double east, double south, double north);
+
+// Point-by-point maximum of statistical GRIB2 messages (template 4.8) with
+// simple (5.0) or CCSDS (5.42) packing. Updates the statistical period in
+// section 4 to span from the first message's start to the last message's end.
+// Returns an empty QByteArray on error.
+QByteArray mergeMax(const QVector<QByteArray> &messages);
 
 }
 

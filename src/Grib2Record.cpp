@@ -465,6 +465,10 @@ void Grib2Record::analyseProductDefinitionTemplate (gribfield  *gfld)
 		if (dataType == GRB_CLOUD_TOT && levelType == LV_GND_SURF)
 			levelType = LV_ATMOS_ALL;
 	}
+	// Meteo-France (Toulouse): total cloud cover is coded at the surface
+	if ((idCenter == 84 || idCenter == 85)
+			&& dataType == GRB_CLOUD_TOT && levelType == LV_GND_SURF)
+		levelType = LV_ATMOS_ALL;
 	if (dataType == GRB_TYPE_NOT_DEFINED) {
 		ok = false;
 		return;

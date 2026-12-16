@@ -686,6 +686,30 @@ void DialogLoadGRIB::slotAtmModelSettings()
         chkIsotherm0->setEnabled(false); chkIsotherm0->setChecked(false);
         chkSnowDepth->setEnabled(false); chkSnowDepth->setChecked(false);
 
+        // Direct Météo-France SP1 downloads (MeteoFranceProvider): ARPEGE
+        // global is 0.25 deg and SP1 carries surface fields only (no CAPE,
+        // no pressure levels).
+        if (!Util::getSetting("useLegacyProxyServer", false).toBool())
+        {
+            cbResolution->clear();
+            cbResolution->addItem("0.25");
+            cbResolution->setEnabled(false);
+
+            chkCAPEsfc->setEnabled(false); chkCAPEsfc->setChecked(false);
+
+            chkAltitude200->setEnabled(false); chkAltitude200->setChecked(false);
+            chkAltitude300->setEnabled(false); chkAltitude300->setChecked(false);
+            chkAltitude400->setEnabled(false); chkAltitude400->setChecked(false);
+            chkAltitude500->setEnabled(false); chkAltitude500->setChecked(false);
+            chkAltitude600->setEnabled(false); chkAltitude600->setChecked(false);
+            chkAltitude700->setEnabled(false); chkAltitude700->setChecked(false);
+            chkAltitude850->setEnabled(false); chkAltitude850->setChecked(false);
+            chkAltitude925->setEnabled(false); chkAltitude925->setChecked(false);
+
+            chkAltitude_All->setEnabled(false); chkAltitude_All->setChecked(false);
+            chkAltitude_SkewT->setEnabled(false); chkAltitude_SkewT->setChecked(false);
+        }
+
     }
 
     else if (amod == "ECMWF")
@@ -1545,6 +1569,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
     bool iconDirect = noProxy && (atmosphericModel == "ICON-EU" || iconGlobal) && !dwdCombo;
     // ECMWF IFS open data, straight from ECMWF (EcmwfProvider)
     bool ecmwfDirect = noProxy && atmosphericModel == "ECMWF";
+    // Météo-France open data SP1 packages (MeteoFranceProvider)
+    bool mfDirect = noProxy && (atmosphericModel.startsWith("Arpege") || atmosphericModel.startsWith("Arome"));
     double ecmwfDownloadMB = 0;
     if (dwdDirect)
     {
@@ -1632,6 +1658,57 @@ void DialogLoadGRIB::slotParameterUpdated ()
         // 4.5 MB at 0.1 deg (CCSDS, 7 to 16 bits per value by parameter).
         ecmwfDownloadMB = steps * (nFields * (d < 0.2 ? 4.5 : 0.7) + nWave * 0.45);
     }
+    else if (mfDirect)
+    {
+        // Météo-France SP1 downloads full GRIB2 messages (cropped client-side)
+        // for the selected steps, and all hourly gust steps when interval > 1.
+        const bool isArome = atmosphericModel.startsWith("Arome");
+        const bool isArpegeEu = (atmosphericModel == "Arpege-EU");
+        const int maxHour = qMin(days * 24, isArome ? 51 : 102);
+        const int step = interval > 0 ? interval : 3;
+        const int regSteps = (step == 1)
+                ? 1 + qMin(maxHour, 48) + qMax(0, (maxHour - 48) / 3)
+                : 1 + maxHour / step;
+        const int rainSteps = qMax(0, regSteps - 1);
+        const int gustMax = (maxHour / step) * step;
+        const int gustSteps = (step == 1)
+                ? qMax(0, regSteps - 1)
+                : qMin(gustMax, 48) + qMax(0, (gustMax - 48) / 3);
+
+        const bool anySelected = pressure || wind || temp || humid || cloud || rain || GUSTsfc;
+        const bool usePressure = pressure || !anySelected;
+        const bool useWind = wind || !anySelected;
+
+        qint64 bytes = 0;
+        if (isArome) {
+            // Measured: AROME 1 day, 3 h, all surface params (86 msgs) = 76.9 MB.
+            const int nMsgs = (usePressure ? regSteps : 0)
+                            + (useWind ? 2 * regSteps : 0)
+                            + (temp ? regSteps : 0)
+                            + (humid ? regSteps : 0)
+                            + (cloud ? regSteps : 0)
+                            + (rain ? rainSteps : 0)
+                            + (GUSTsfc ? gustSteps : 0);
+            bytes = qint64(nMsgs) * 937600;
+        } else {
+            // Measured average GRIB2 message sizes in arpege/01/SP1 and arpege/025/SP1 (bytes)
+            const qint64 szPrmsl = isArpegeEu ? 214146 : 497000;
+            const qint64 szWind  = isArpegeEu ? (329837 + 325155) : (789000 + 838000);
+            const qint64 szTemp  = isArpegeEu ? 239408 : 630000;
+            const qint64 szHumid = isArpegeEu ? 349530 : 907000;
+            const qint64 szCloud = isArpegeEu ? 191295 : 567000;
+            const qint64 szRain  = isArpegeEu ? 247284 : 698000;
+            const qint64 szGust  = isArpegeEu ? 340213 : 875000;
+            if (usePressure) bytes += qint64(regSteps) * szPrmsl;
+            if (useWind)     bytes += qint64(regSteps) * szWind;
+            if (temp)        bytes += qint64(regSteps) * szTemp;
+            if (humid)       bytes += qint64(regSteps) * szHumid;
+            if (cloud)       bytes += qint64(regSteps) * szCloud;
+            if (rain)        bytes += qint64(rainSteps) * szRain;
+            if (GUSTsfc)     bytes += qint64(gustSteps) * szGust;
+        }
+        estimate = (int) qMin<qint64>(bytes, 2000000000LL);
+    }
     else
     {
         int wavEstimate = estimate - atmEstimate;
@@ -1677,14 +1754,16 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // pressure levels and Skew-T data make bigger files).
     // ECMWF open data likewise (EcmwfProvider).
     const double maxKB = (dwdDirect || dwdCombo || iconDirect || ecmwfDirect) ? 102400 : 51200;
-    if (dwdDirect || dwdCombo || iconDirect || ecmwfDirect)
+    if (mfDirect)
+        sizeMsg = tr("Size: ≃ ") + ssz;
+    else if (dwdDirect || dwdCombo || iconDirect || ecmwfDirect)
         sizeMsg.replace("50 MB", "100 MB");
     if (ecmwfDirect && ecmwfDownloadMB > 0)
         sizeMsg += tr(" - download ≃ %1 MB of global fields")
                    .arg(ecmwfDownloadMB, 0, 'f', 0);
     slotGribMessage(sizeMsg);
 
-    if (estimate == 0 || estKB > maxKB)
+    if (estimate == 0 || (!mfDirect && estKB > maxKB))
         btOK->setEnabled(false);
     else
         btOK->setEnabled(true);

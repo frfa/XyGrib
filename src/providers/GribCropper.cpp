@@ -2,10 +2,12 @@
 
 #include <libaec.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -61,6 +63,22 @@ void putS32(unsigned char *p, int64_t v)
     if (v < 0)
         m |= 0x80000000u;
     putU32(p, m);
+}
+
+int getS16(const unsigned char *p)
+{
+    uint16_t v = uint16_t(getU16(p));
+    int m = v & 0x7FFF;
+    return (v & 0x8000) ? -m : m;
+}
+
+void putS16(unsigned char *p, int v)
+{
+    uint16_t m = uint16_t(v < 0 ? -v : v) & 0x7FFFu;
+    if (v < 0)
+        m |= 0x8000u;
+    p[0] = (m >> 8) & 0xFF;
+    p[1] = m & 0xFF;
 }
 
 int64_t wrap360(int64_t v)
@@ -145,15 +163,10 @@ void setSectionLength(Bytes &s)
     putU32(s.data(), uint32_t(s.size()));
 }
 
-//---------------------------------------------------------------------
-// Crops one GRIB2 message. Returns false when the message must be kept
-// unchanged (unsupported layout, no overlap, nothing to cut, ...).
-//---------------------------------------------------------------------
-bool cropMessage(const unsigned char *msg, size_t msgLen, const Area &area,
-                 Bytes &out)
+bool parseSections(const unsigned char *msg, size_t msgLen, Section sec[8])
 {
-    // Sections 1 to 7, each one present at most once (one field)
-    Section sec[8];
+    if (msgLen < 20 || memcmp(msg, "GRIB", 4) != 0 || msg[7] != 2)
+        return false;
     for (int k = 0; k < 8; k++) {
         sec[k].p = nullptr;
         sec[k].len = 0;
@@ -179,6 +192,140 @@ bool cropMessage(const unsigned char *msg, size_t msgLen, const Area &area,
         if (k != 2 && sec[k].p == nullptr)
             return false;
     }
+    return true;
+}
+
+bool unpackField(const Section sec[8], int64_t npts,
+                 std::vector<double> &vals, std::vector<uint8_t> &valid)
+{
+    const unsigned char *s5 = sec[5].p;
+    const unsigned char *s6 = sec[6].p;
+    const unsigned char *s7 = sec[7].p;
+    if (sec[5].len < 21 || sec[6].len < 6)
+        return false;
+
+    const int64_t ndpts = getU32(s5 + 5);
+    const int drt = getU16(s5 + 9);
+    const int nbits = s5[19];
+    if (!(drt == 0 || (drt == 42 && sec[5].len >= 25)) || nbits > 32)
+        return false;
+
+    const int bmInd = s6[5];
+    const bool hasBitmap = (bmInd == 0);
+    if (!hasBitmap && bmInd != 255)
+        return false;
+    if (hasBitmap && uint64_t(sec[6].len - 6) * 8 < uint64_t(npts))
+        return false;
+    if (!hasBitmap && ndpts != npts)
+        return false;
+
+    std::vector<uint32_t> raw(size_t(ndpts), 0);
+    if (nbits > 0 && ndpts > 0) {
+        const size_t dataLen = sec[7].len - 5;
+        if (drt == 0) {
+            if (uint64_t(dataLen) * 8 < uint64_t(ndpts) * uint64_t(nbits))
+                return false;
+            Bytes data(s7 + 5, s7 + 5 + dataLen);
+            data.resize(dataLen + 8, 0);
+            for (int64_t j = 0; j < ndpts; j++)
+                raw[size_t(j)] = getBits(data.data(), uint64_t(j) * nbits, nbits);
+        } else {
+            const unsigned int flags = s5[21];
+            const unsigned int blockSize = s5[22];
+            const unsigned int rsi = getU16(s5 + 23);
+            const int bps = nbits <= 8 ? 1 : nbits <= 16 ? 2
+                          : nbits <= 24 ? ((flags & AEC_DATA_3BYTE) ? 3 : 4) : 4;
+            Bytes samples(size_t(ndpts) * bps);
+            struct aec_stream strm;
+            memset(&strm, 0, sizeof(strm));
+            strm.flags = flags;
+            strm.bits_per_sample = nbits;
+            strm.block_size = blockSize;
+            strm.rsi = rsi;
+            strm.next_in = s7 + 5;
+            strm.avail_in = dataLen;
+            strm.next_out = samples.data();
+            strm.avail_out = samples.size();
+            if (aec_buffer_decode(&strm) != AEC_OK)
+                return false;
+
+            const bool msb = (flags & AEC_DATA_MSB) != 0;
+            for (int64_t j = 0; j < ndpts; j++) {
+                uint32_t v = 0;
+                const unsigned char *sp = &samples[size_t(j) * bps];
+                if (msb) {
+                    for (int b = 0; b < bps; b++)
+                        v = (v << 8) | sp[b];
+                } else {
+                    for (int b = bps - 1; b >= 0; b--)
+                        v = (v << 8) | sp[b];
+                }
+                raw[size_t(j)] = v;
+            }
+        }
+    }
+
+    const uint32_t rBits = getU32(s5 + 11);
+    float rFloat = 0;
+    memcpy(&rFloat, &rBits, 4);
+    const double R = double(rFloat);
+    const double scaleE = std::ldexp(1.0, getS16(s5 + 15));
+    const double scaleD = std::pow(10.0, -getS16(s5 + 17));
+
+    vals.assign(size_t(npts), 0.0);
+    valid.assign(size_t(npts), 0);
+    if (!hasBitmap) {
+        for (int64_t i = 0; i < npts; i++) {
+            vals[size_t(i)] = (R + double(raw[size_t(i)]) * scaleE) * scaleD;
+            valid[size_t(i)] = 1;
+        }
+    } else {
+        const unsigned char *bitmap = s6 + 6;
+        int64_t idx = 0;
+        for (int64_t i = 0; i < npts; i++) {
+            if (getBit(bitmap, uint64_t(i))) {
+                if (idx >= ndpts)
+                    return false;
+                vals[size_t(i)] = (R + double(raw[size_t(idx++)]) * scaleE) * scaleD;
+                valid[size_t(i)] = 1;
+            }
+        }
+        if (idx != ndpts)
+            return false;
+    }
+    return true;
+}
+
+bool readPdt8Hours(const unsigned char *s4, size_t len, uint32_t &startH, uint32_t &endH)
+{
+    if (len < 53 || getU16(s4 + 7) != 8)
+        return false;
+    uint32_t t = getU32(s4 + 18);
+    if (s4[17] == 0)
+        t /= 60;
+    else if (s4[17] != 1)
+        return false;
+    uint32_t span = getU32(s4 + 49);
+    if (s4[48] == 0)
+        span /= 60;
+    else if (s4[48] != 1)
+        return false;
+    startH = t;
+    endH = t + span;
+    return true;
+}
+
+//---------------------------------------------------------------------
+// Crops one GRIB2 message. Returns false when the message must be kept
+// unchanged (unsupported layout, no overlap, nothing to cut, ...).
+//---------------------------------------------------------------------
+bool cropMessage(const unsigned char *msg, size_t msgLen, const Area &area,
+                 Bytes &out)
+{
+    // Sections 1 to 7, each one present at most once (one field)
+    Section sec[8];
+    if (!parseSections(msg, msgLen, sec))
+        return false;
 
     //----- Section 3: regular lat/lon grid
     const unsigned char *s3 = sec[3].p;
@@ -465,4 +612,211 @@ QByteArray GribCropper::cropToArea(const QByteArray &data,
         pos += size_t(len);
     }
     return result;
+}
+
+QByteArray GribCropper::mergeMax(const QVector<QByteArray> &messages)
+{
+    if (messages.isEmpty())
+        return QByteArray();
+    if (messages.size() == 1)
+        return messages.first();
+
+    Section secFirst[8], secLast[8];
+    const unsigned char *firstPtr =
+        reinterpret_cast<const unsigned char *>(messages.first().constData());
+    const unsigned char *lastPtr =
+        reinterpret_cast<const unsigned char *>(messages.last().constData());
+    if (!parseSections(firstPtr, size_t(messages.first().size()), secFirst)
+            || !parseSections(lastPtr, size_t(messages.last().size()), secLast))
+        return QByteArray();
+
+    if (secFirst[3].len < 10 || secLast[3].len < 10)
+        return QByteArray();
+    const int64_t npts = getU32(secLast[3].p + 6);
+    if (npts <= 0 || int64_t(getU32(secFirst[3].p + 6)) != npts)
+        return QByteArray();
+
+    uint32_t startH = 0, tmpEnd = 0, tmpStart = 0, endH = 0;
+    if (!readPdt8Hours(secFirst[4].p, secFirst[4].len, startH, tmpEnd)
+            || !readPdt8Hours(secLast[4].p, secLast[4].len, tmpStart, endH))
+        return QByteArray();
+
+    std::vector<double> maxVals(size_t(npts), 0.0);
+    std::vector<uint8_t> maxValid(size_t(npts), 0);
+    int maxBits = 0;
+    for (int k = 0; k < messages.size(); k++) {
+        Section sec[8];
+        const unsigned char *mp =
+            reinterpret_cast<const unsigned char *>(messages[k].constData());
+        if (!parseSections(mp, size_t(messages[k].size()), sec))
+            return QByteArray();
+        if (sec[3].len < 10 || int64_t(getU32(sec[3].p + 6)) != npts)
+            return QByteArray();
+        std::vector<double> vals;
+        std::vector<uint8_t> valid;
+        if (!unpackField(sec, npts, vals, valid))
+            return QByteArray();
+        maxBits = std::max(maxBits, int(sec[5].p[19]));
+        for (int64_t i = 0; i < npts; i++) {
+            if (!valid[size_t(i)])
+                continue;
+            if (!maxValid[size_t(i)] || vals[size_t(i)] > maxVals[size_t(i)]) {
+                maxVals[size_t(i)] = vals[size_t(i)];
+                maxValid[size_t(i)] = 1;
+            }
+        }
+    }
+
+    //----- Section 4: update statistical period to [startH, endH]
+    Bytes s4new(secLast[4].p, secLast[4].p + secLast[4].len);
+    s4new[17] = 1;  // hours
+    putU32(&s4new[18], startH);
+    s4new[48] = 1;  // hours
+    putU32(&s4new[49], endH > startH ? endH - startH : 0);
+
+    //----- Section 6: bitmap only if any point is missing
+    std::vector<double> kept;
+    kept.reserve(size_t(npts));
+    bool allValid = true;
+    for (int64_t i = 0; i < npts; i++) {
+        if (maxValid[size_t(i)])
+            kept.push_back(maxVals[size_t(i)]);
+        else
+            allValid = false;
+    }
+    if (kept.empty())
+        return QByteArray();
+
+    Bytes s6new(secLast[6].p, secLast[6].p + 6);
+    if (allValid) {
+        s6new[5] = 255;
+    } else {
+        s6new[5] = 0;
+        Bytes bm;
+        BitWriter bmWriter(bm);
+        for (int64_t i = 0; i < npts; i++)
+            bmWriter.put(maxValid[size_t(i)] ? 1 : 0, 1);
+        bmWriter.flush();
+        s6new.insert(s6new.end(), bm.begin(), bm.end());
+    }
+    setSectionLength(s6new);
+
+    //----- Section 5 & Section 7: pack the merged maximum values
+    const unsigned char *s5 = secLast[5].p;
+    int drtOut = getU16(s5 + 9);
+    int D = getS16(s5 + 17);
+    int E = 0;
+    int nbitsOut = 0;
+
+    auto minmaxIt = std::minmax_element(kept.begin(), kept.end());
+    const double vMin = *minmaxIt.first;
+    const double vMax = *minmaxIt.second;
+    float rFloat = float(vMin);
+
+    Bytes s7new(secLast[7].p, secLast[7].p + 5);
+    if (vMax <= vMin) {
+        D = 0;
+    } else {
+        nbitsOut = maxBits > 0 ? maxBits : 16;
+        const uint64_t maxInt = (nbitsOut == 32) ? 0xFFFFFFFFULL
+                              : ((uint64_t(1) << nbitsOut) - 1ULL);
+        const double scaleD = std::pow(10.0, D);
+        const double vMinScaled = vMin * scaleD;
+        rFloat = float(vMinScaled);
+        if (double(rFloat) > vMinScaled)
+            rFloat = std::nextafter(rFloat, -std::numeric_limits<float>::infinity());
+        const double span = vMax * scaleD - double(rFloat);
+        E = span > 0.0 ? int(std::ceil(std::log2(span / double(maxInt)))) : 0;
+        if (E < -32767) E = -32767;
+        if (E > 32767) E = 32767;
+        const double invStep = std::ldexp(1.0, -E);
+
+        std::vector<uint32_t> q(kept.size());
+        for (size_t j = 0; j < kept.size(); j++) {
+            double scaled = (kept[j] * scaleD - double(rFloat)) * invStep;
+            long long iv = std::llround(scaled);
+            if (iv < 0) iv = 0;
+            if (uint64_t(iv) > maxInt) iv = static_cast<long long>(maxInt);
+            q[j] = uint32_t(iv);
+        }
+
+        bool encoded = false;
+        if (drtOut == 42 && secLast[5].len >= 25) {
+            const unsigned int flags = s5[21];
+            const unsigned int blockSize = s5[22];
+            const unsigned int rsi = getU16(s5 + 23);
+            const int bps = nbitsOut <= 8 ? 1 : nbitsOut <= 16 ? 2
+                          : nbitsOut <= 24 ? ((flags & AEC_DATA_3BYTE) ? 3 : 4) : 4;
+            const bool msb = (flags & AEC_DATA_MSB) != 0;
+            Bytes samples(q.size() * bps);
+            for (size_t j = 0; j < q.size(); j++) {
+                uint32_t v = q[j];
+                unsigned char *sp = &samples[j * bps];
+                if (msb) {
+                    for (int b = bps - 1; b >= 0; b--) {
+                        sp[b] = v & 0xFF;
+                        v >>= 8;
+                    }
+                } else {
+                    for (int b = 0; b < bps; b++) {
+                        sp[b] = v & 0xFF;
+                        v >>= 8;
+                    }
+                }
+            }
+            Bytes packed(samples.size() + samples.size() / 2 + 1024);
+            struct aec_stream strm;
+            memset(&strm, 0, sizeof(strm));
+            strm.flags = flags;
+            strm.bits_per_sample = nbitsOut;
+            strm.block_size = blockSize;
+            strm.rsi = rsi;
+            strm.next_in = samples.data();
+            strm.avail_in = samples.size();
+            strm.next_out = packed.data();
+            strm.avail_out = packed.size();
+            if (aec_buffer_encode(&strm) == AEC_OK) {
+                s7new.insert(s7new.end(), packed.begin(),
+                             packed.begin() + strm.total_out);
+                encoded = true;
+            } else {
+                drtOut = 0;
+            }
+        }
+        if (!encoded) {
+            drtOut = 0;
+            BitWriter w(s7new);
+            for (uint32_t v : q)
+                w.put(v, nbitsOut);
+            w.flush();
+        }
+    }
+    setSectionLength(s7new);
+
+    Bytes s5new(s5, s5 + (drtOut == 42 ? secLast[5].len : 21));
+    setSectionLength(s5new);
+    putU32(&s5new[5], uint32_t(kept.size()));
+    s5new[9] = uint8_t((drtOut >> 8) & 0xFF);
+    s5new[10] = uint8_t(drtOut & 0xFF);
+    uint32_t rBits = 0;
+    memcpy(&rBits, &rFloat, 4);
+    putU32(&s5new[11], rBits);
+    putS16(&s5new[15], E);
+    putS16(&s5new[17], D);
+    s5new[19] = uint8_t(nbitsOut);
+
+    //----- Assemble the merged message
+    Bytes out;
+    appendSection(out, lastPtr, 16);
+    appendSection(out, secLast[1].p, secLast[1].len);
+    if (secLast[2].p)
+        appendSection(out, secLast[2].p, secLast[2].len);
+    appendSection(out, secLast[3].p, secLast[3].len);
+    appendSection(out, s4new);
+    appendSection(out, s5new);
+    appendSection(out, s6new);
+    appendSection(out, s7new);
+    appendSection(out, reinterpret_cast<const unsigned char *>("7777"), 4);
+    putU64(&out[8], out.size());
+    return QByteArray(reinterpret_cast<const char *>(out.data()), int(out.size()));
 }
