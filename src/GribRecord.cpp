@@ -116,7 +116,7 @@ void  GribRecord::translateDataType ()
 				levelValue = 0;
 		}
         if (idModel==211) {
-            if (Di>=0.5)
+            if (Di>=0.2)
                 dataCenterModel = MF_ARPEGE;
             else
                 dataCenterModel = MF_ARPEGE_EU;
