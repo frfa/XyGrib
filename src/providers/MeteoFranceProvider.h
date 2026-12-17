@@ -103,6 +103,7 @@ private:
     bool inWantedBlock;
     QVector<QByteArray> gustBucket;     // cropped hourly gust messages in current interval
     int gustBucketEnd;
+    bool gustPartial = false;           // some interval had missing hours
     QByteArray accumulatedGribData;
     qint64 bytesDownloaded;
 

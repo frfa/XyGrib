@@ -238,6 +238,7 @@ void MeteoFranceProvider::startDownload(const GribRequestParams &params)
     inWantedBlock = false;
     gustBucket.clear();
     gustBucketEnd = -1;
+    gustPartial = false;
     accumulatedGribData.clear();
     runs.clear();
     bytesDownloaded = 0;
@@ -465,6 +466,8 @@ void MeteoFranceProvider::advanceMessage()
 bool MeteoFranceProvider::flushGustBucket()
 {
     if (!gustBucket.isEmpty()) {
+        if (gustBucket.size() < interval)
+            gustPartial = true;
         const QByteArray merged = GribCropper::mergeMax(gustBucket);
         gustBucket.clear();
         if (merged.isEmpty()) {
@@ -549,10 +552,13 @@ void MeteoFranceProvider::finishDownload()
             .arg(modelDir.section('/', 0, 0) + modelDir.section('/', 1))
             .arg(run.left(10).remove('-')).arg(run.mid(11, 2));
     emit signalGribReadProgress(1, 100, 100);
-    emit signalGribSendMessage(tr("Météo-France data downloaded (run %1z, %2 MB) - "
+    QString msg(tr("Météo-France data downloaded (run %1z, %2 MB) - "
                                   "Source: Météo-France open data")
                                    .arg(run.left(13))
                                    .arg(bytesDownloaded / 1048576.0, 0, 'f', 1));
+    if (gustPartial)
+        msg += "\n" + tr("Some wind gusts cover only part of the interval");
+    emit signalGribSendMessage(msg);
     emit signalGribDataReceived(&accumulatedGribData, outFileName);
 }
 
