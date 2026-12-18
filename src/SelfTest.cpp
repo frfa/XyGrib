@@ -571,14 +571,21 @@ void SelfTest::checkPanMatch ()
             while (wait.elapsed() < 8)
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
         }
-        // one more move right after a full redraw, so the image grabbed
-        // is the preview (the next full redraw is not due yet)
-        terre->repaint();
-        const int before = terre->fullDrawCount();
-        pos += QPoint(7, 4);
-        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
-        const QImage preview = terre->grab().toImage();
-        const bool wasPreview = terre->isPreviewing() && terre->fullDrawCount() == before;
+        // One more move, shown as a preview: if that move made a full
+        // redraw due (slow machines: the last one is long past), let it be
+        // done and move again, right after it.
+        QImage preview;
+        bool wasPreview = false;
+        for (int tries = 0; tries < 10 && !wasPreview; tries++) {
+            terre->repaint();	// does the full redraw if one is due
+            pos += QPoint(7, 4);
+            mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+            if (terre->isPreviewing() && !terre->isFullRedrawDue()) {
+                const int before = terre->fullDrawCount();
+                preview = terre->grab().toImage();
+                wasPreview = terre->fullDrawCount() == before;
+            }
+        }
         mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
         const QImage full = terre->grab().toImage();
 

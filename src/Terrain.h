@@ -60,6 +60,7 @@ public:
 	GriddedPlotter  *getGriddedPlotter ();
 	bool  isPreviewing () const { return previewActive; }	// shifted/scaled last map shown
 	int   fullDrawCount () const { return nbFullDraws; }	// full map redraws so far
+	bool  isFullRedrawDue () const { return previewNeedsSnapshot; }	// during a drag
 	int   getMapQuality () const { return quality; }	// user's coastline detail level
 	//--------------------------------------------------------
 	
