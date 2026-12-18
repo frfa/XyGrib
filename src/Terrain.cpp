@@ -67,6 +67,8 @@ Terrain::Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader
     previewActive = false;
     previewNeedsSnapshot = false;
     previewScale = 1.0;
+    lastFullDrawMs = 30;
+    nbFullDraws = 0;
     
 	//---------------------------------------------------
 	drawer = new MapDrawer(gshhsReader);
@@ -223,7 +225,7 @@ bool Terrain::startPreview()
 {
     if (previewActive)
         return true;
-    if (drawer->imgAll == nullptr || drawer->imgAll->size() != size())
+    if (mustRedraw || drawer->imgAll == nullptr || drawer->imgAll->size() != size())
         return false;
     previewPixmap = *drawer->imgAll;	// implicitly shared: no copy
     previewOffset = QPointF(0, 0);
@@ -261,6 +263,26 @@ void Terrain::slotTimerPreviewRedraw()
         mustRedraw = true;
         update();
     }
+}
+
+//---------------------------------------------------------
+// Time to wait before the next full redraw during a gesture: as soon as
+// possible, but leaving the interface at least as much time as a redraw
+// takes, so moves stay fluid (redraw 30 ms -> about one every 40 ms).
+int Terrain::msUntilNextFullRedraw() const
+{
+    const double interval = qMax(25.0, 1.3 * lastFullDrawMs);
+    const double since = lastFullDrawEnd.isValid() ? lastFullDrawEnd.elapsed() : interval;
+    return qMax(0, int(interval - since));
+}
+// During a drag: full redraw now if it's time, otherwise at that time.
+void Terrain::scheduleDragRedraw()
+{
+    const int wait = msUntilNextFullRedraw();
+    if (wait == 0)
+        slotTimerPreviewRedraw();
+    else if (!timerPreviewRedraw->isActive())
+        timerPreviewRedraw->start(wait);
 }
 
 //---------------------------------------------------------
@@ -981,7 +1003,12 @@ void  Terrain::wheelEvent(QWheelEvent * e)
     }
 	// Le timer évite les multiples update() pendant les changements de taille
     timerZoomWheel->stop();	 // pas d'update() tout de suite
-    timerZoomWheel->start(previewActive ? 250 : 10);
+    if (previewActive && msUntilNextFullRedraw() > 0) {
+        timerZoomWheel->start(msUntilNextFullRedraw());
+    }
+    else {
+        slotTimerZoomWheel();	// redraw now (it was the time, or no preview)
+    }
 }
 //---------------------------------------------------------
 void Terrain::slotTimerZoomWheel () {
@@ -1097,7 +1124,7 @@ void Terrain::mouseMoveEvent (QMouseEvent * e)
 			previewOffset += QPointF(e->x() - lastMouseX, e->y() - lastMouseY);
 			movePOIs();
 			update();
-			timerPreviewRedraw->start(300);
+			scheduleDragRedraw();
 		}
 		else {
 			setProjection (proj);
@@ -1189,6 +1216,8 @@ void Terrain::paintEvent(QPaintEvent *)
         // Draw the map and the GRIB data
         QCursor oldcursor = cursor();
         setCursor(Qt::WaitCursor);
+        QElapsedTimer drawTime;
+        drawTime.start();
         
         // the plotter is not set while a file is being loaded: draw only the map
         if (currentFileType == DATATYPE_GRIB && griddedPlot != nullptr) {
@@ -1199,6 +1228,11 @@ void Terrain::paintEvent(QPaintEvent *)
         }
 		
         setCursor(oldcursor);
+		if (mustRedraw) {	// a real redraw, not a copy of the last image
+			lastFullDrawMs = drawTime.nsecsElapsed() / 1e6;
+			lastFullDrawEnd.start();
+			nbFullDraws ++;
+		}
 		isEarthMapValid = true;
 		mustRedraw = false;
 		pleaseWait = false;

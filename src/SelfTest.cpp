@@ -390,11 +390,13 @@ void SelfTest::checkRender ()
 }
 
 //---------------------------------------------------------------------
-// Drags the map with the mouse, as a user does, and times each frame.
-// While dragging, the last drawn map is shown shifted (fast); one full
-// redraw follows the release. Checks that the map point grabbed stays under
-// the cursor and that the drag ends with a full redraw. The timings are
-// reported, not checked: they depend on the machine.
+// Drags the map with the mouse, as a user does (a move every 8 ms), and
+// times each frame. Between full redraws the last drawn map is shown
+// shifted (fast); full redraws go on during the drag and right after the
+// release. Checks that the map point grabbed stays under the cursor, that
+// the map was redrawn fully during the drag, and not left as a preview
+// after it. The timings are reported, not checked: they depend on the
+// machine.
 void SelfTest::checkPan ()
 {
     QJsonObject r;
@@ -426,21 +428,41 @@ void SelfTest::checkPan ()
     mouse(QEvent::MouseButtonPress, start, Qt::LeftButton);
     terre->repaint();
 
-    const int moves = 40;
+    const int moves = 60;
     const QPoint step(6, 3);
     QPoint pos = start;
-    double total = 0, worst = 0;
+    double total = 0, worst = 0, staleMax = 0;
     bool previewed = true;
+    const int drawsBefore = terre->fullDrawCount();
+    QElapsedTimer sinceFull, drag;
+    sinceFull.start();
+    drag.start();
+    int lastCount = drawsBefore;
     for (int i = 0; i < moves; i++) {
         pos += step;
-        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+        // the move and everything it triggers until the screen shows it
         t.restart();
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
         terre->repaint();
         const double ms = t.nsecsElapsed() / 1e6;
         total += ms;
         worst = qMax(worst, ms);
         previewed = previewed && terre->isPreviewing();
+        // the user's hand: next move 8 ms later, timers run meanwhile
+        QElapsedTimer wait;
+        wait.start();
+        while (wait.elapsed() < 8)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+        if (terre->fullDrawCount() != lastCount) {
+            lastCount = terre->fullDrawCount();
+            sinceFull.restart();
+        }
+        staleMax = qMax(staleMax, double(sinceFull.elapsed()));
     }
+    const int drawsDuring = terre->fullDrawCount() - drawsBefore;
+    r["dragMs"] = double(drag.elapsed());
+    r["fullRedrawsDuringDrag"] = drawsDuring;
+    r["maxMsWithoutFullRedraw"] = staleMax;
     double lon1, lat1;
     win->proj->screen2map(pos.x(), pos.y(), &lon1, &lat1);
     mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
@@ -461,6 +483,9 @@ void SelfTest::checkPan ()
     r["grabbedPointDriftPx"] = drift;
     if (!previewed)
         return fail("a drag move redrew the whole map instead of shifting it");
+    if (drawsDuring < 2)
+        return fail(QString("map redrawn fully only %1 time(s) during a %2 ms drag")
+                    .arg(drawsDuring).arg(r["dragMs"].toDouble()));
     if (terre->isPreviewing())
         return fail("still previewing after the release");
     if (drift > 2)

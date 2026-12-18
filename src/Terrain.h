@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QToolBar>
 #include <QBitmap>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QPen>
 
 #include "GshhsReader.h"
@@ -58,6 +59,7 @@ public:
 	//--------------------------------------------------------
 	GriddedPlotter  *getGriddedPlotter ();
 	bool  isPreviewing () const { return previewActive; }	// shifted/scaled last map shown
+	int   fullDrawCount () const { return nbFullDraws; }	// full map redraws so far
 	//--------------------------------------------------------
 	
     void  indicateWaitingMap();    // Affiche un message d'attente
@@ -181,10 +183,10 @@ private:
     QTimer      *timerResize;
     QTimer      *timerZoomWheel;
 
-    // Fast preview while panning or wheel-zooming: the last fully drawn
-    // map is shown shifted/scaled instead of redrawing everything on each
-    // mouse move. A full redraw follows the release, the end of the wheel
-    // gesture, or a short pause during a drag.
+    // Fast preview while panning or wheel-zooming: between full redraws,
+    // the last fully drawn map is shown shifted/scaled instead of redrawing
+    // everything on each mouse move. Full redraws go on during the gesture
+    // as often as the interface stays fluid, and right after the release.
     QTimer      *timerPreviewRedraw;
     bool        previewActive;
     bool        previewNeedsSnapshot;  // full redraw in progress, then re-snapshot
@@ -194,6 +196,12 @@ private:
     bool        startPreview();
     void        stopPreview();
     void        movePOIs();
+    // Full redraws during a gesture, as often as the interface stays fluid
+    double        lastFullDrawMs;
+    QElapsedTimer lastFullDrawEnd;
+    int         nbFullDraws;
+    int         msUntilNextFullRedraw() const;
+    void        scheduleDragRedraw();
     QCursor		myCrossCursor;
     QCursor     enterCursor;
 
