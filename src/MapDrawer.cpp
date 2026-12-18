@@ -213,7 +213,7 @@ void MapDrawer::draw_Map_Background(bool isEarthMapValid, Projection *proj)
 {
 
     delete imgAll;
-	imgAll = new QPixmap(proj->getW(), proj->getH());
+	imgAll = new QImage(proj->getW(), proj->getH(), QImage::Format_RGB32);
 	assert(imgAll);
 
 	QPainter pnt(imgAll);
@@ -223,7 +223,7 @@ void MapDrawer::draw_Map_Background(bool isEarthMapValid, Projection *proj)
 	{
 
         delete imgEarth;
-		imgEarth = new QPixmap(proj->getW(), proj->getH());
+		imgEarth = new QImage(proj->getW(), proj->getH(), QImage::Format_RGB32);
 		assert(imgEarth);
 
         if (gshhsReader.get() != nullptr)
@@ -234,7 +234,7 @@ void MapDrawer::draw_Map_Background(bool isEarthMapValid, Projection *proj)
 			gshhsReader.get()->drawContinents(pnt1, proj, seaColor, landColor);
 		}
 	}
-	pnt.drawPixmap(0,0, *imgEarth);
+	pnt.drawImage(0,0, *imgEarth);
 }
 //----------------------------------------------------------------------
 void MapDrawer::draw_Map_Foreground(QPainter &pnt, Projection *proj)
@@ -288,7 +288,7 @@ void MapDrawer::draw_GSHHS (
 		draw_Map_Foreground (pnt, proj);
     }
     // Recopie l'image complète
-    pntGlobal.drawPixmap (0,0, *imgAll);
+    pntGlobal.drawImage (0,0, *imgAll);
 }
 
 //=======================================================================
@@ -327,7 +327,7 @@ void MapDrawer::draw_GSHHS_and_GriddedData (
 			draw_Cartouche_Gridded (pnt, proj, plotter);
     }
     // Recopie l'image complète
-    pntGlobal.drawPixmap(0,0, *imgAll);
+    pntGlobal.drawImage(0,0, *imgAll);
 }
 //===================================================================
 void MapDrawer::addUsedDataCenterModel (const DataCode &dtc, GriddedPlotter *plotter)

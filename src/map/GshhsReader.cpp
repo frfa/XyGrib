@@ -523,7 +523,9 @@ void GshhsReader::drawBackground( QPainter &pnt, Projection *proj,
     proj->map2screen(0,-90, &x1,&y1);
 
 	//printf("drawBackground y0=%d y1=%d\n", y0,y1);
-    
+    // only the visible part (the poles may be very far, at "infinity")
+    y0 = qBound(-2, y0, proj->getH() + 2);
+    y1 = qBound(-2, y1, proj->getH() + 2);
     pnt.drawRect(0, y0, proj->getW(), y1-y0);
 
 }

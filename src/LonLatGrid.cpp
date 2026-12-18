@@ -79,12 +79,24 @@ double LonLatGrid::computeDeltaGrid(int *min, double pixperdeg)
 }
 
 //---------------------------------------------------------------
+// Grid spacing from the zoom only, the same for both directions: the
+// screen pixels per degree of longitude (constant while the map is dragged
+// on every projection). It was the screen width over the visible range
+// rounded out to whole degrees, and for the latitudes over the latitude
+// range: when dragging, the spacing changed each time an edge crossed a
+// whole degree, and (Mercator, Miller) with the latitude.
+static double pixPerDegree (Projection *proj)
+{
+	const double range = proj->getXmax() - proj->getXmin();
+	return range > 0 ? (int)(proj->getW() / range) : 1;
+}
+
+//---------------------------------------------------------------
 void LonLatGrid::drawLongitude (QPainter &pnt, Projection *proj)
 {
 	int  min = (int) floor (proj->getXmin());
 	int  max = (int) ceil  (proj->getXmax());
-	double pixperdeg = (int)(proj->getW()/std::abs(max-min));
-	double delta = computeDeltaGrid(&min, pixperdeg);
+	double delta = computeDeltaGrid(&min, pixPerDegree(proj));
 	
 	QColor gridColor(40,40,40);
 	QPen pen (gridColor);
@@ -107,8 +119,7 @@ void LonLatGrid::drawLatitude (QPainter &pnt, Projection *proj)
 {
 	int  min = (int) floor (proj->getYmin());
 	int  max = (int) ceil  (proj->getYmax());
-	double pixperdeg = (int)(proj->getW()/std::abs(max-min));
-	double delta = computeDeltaGrid(&min, pixperdeg);
+	double delta = computeDeltaGrid(&min, pixPerDegree(proj));
 	
 	QColor gridColor(40,40,40);
 	QPen pen (gridColor);
@@ -125,6 +136,13 @@ void LonLatGrid::drawLatitude (QPainter &pnt, Projection *proj)
 		pnt.drawLine (i0, j, i1, j);
 
 	}	
+}
+
+//---------------------------------------------------------------
+double LonLatGrid::spacing (Projection *proj)
+{
+	int min = (int) floor (proj->getXmin());
+	return computeDeltaGrid(&min, pixPerDegree(proj));
 }
 
 //---------------------------------------------------------------

@@ -97,7 +97,11 @@ void Projection_libproj::setProjection(int code)
 	if (!libProj)
 		printf("proj error: %s\n", pj_strerrno(pj_errno));
 #else
-    libProj = proj_create_argv(PJ_DEFAULT_CTX, nbpar, (char **)params);
+    if (libProj != nullptr)
+		proj_destroy(libProj);
+    if (libCtx == nullptr)
+		libCtx = proj_context_create();
+    libProj = proj_create_argv(libCtx, nbpar, (char **)params);
 	if (!libProj)
 		printf("proj error: %s\n", proj_errno_string(proj_errno(libProj)));
 #endif
@@ -117,6 +121,10 @@ Projection_libproj::~Projection_libproj()
 		proj_destroy(libProj);
 #endif
 	}
+#ifndef ACCEPT_USE_OF_DEPRECATED_PROJ_API_H
+    if (libCtx != nullptr)
+		proj_context_destroy(libCtx);
+#endif
 }
 
 //-------------------------------------------------------------------------------
@@ -147,20 +155,35 @@ void Projection_libproj::map2screen(double x, double y, int *i, int *j) const
 	data.v =  y * DEG_TO_RAD;
 	data.u =  x * DEG_TO_RAD;
 	res = pj_fwd(data, libProj);
-	*i =  (int) (W/2.0 + scale * ((res.u+xturns)/111319.0-CX) + 0.5);
-	*j =  (int) (H/2.0 - scale * (res.v/111319.0-CY) + 0.5);
+	*i =  screenPixel (W/2.0 + scale * ((res.u+xturns)/111319.0-CX));
+	*j =  screenPixel (H/2.0 - scale * (res.v/111319.0-CY));
 #else
 	// A bare "+proj=..." operation works in radians (unlike CRS-to-CRS
 	// transformations), so convert as the old pj_fwd() path did.
 	data = proj_coord(proj_torad(x), proj_torad(y), 0, 0);
 	res = proj_trans(libProj, PJ_FWD, data);
-	*i =  (int) (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX) + 0.5);
-	*j =  (int) (H/2.0 - scale * (res.uv.v/111319.0-CY) + 0.5);
+	*i =  screenPixel (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX));
+	*j =  screenPixel (H/2.0 - scale * (res.uv.v/111319.0-CY));
 #endif
 	//printf("PROJ   map2screen (%f %f) -> (%3d %3d)\n", x,y, *i,*j);
 }
 
 
+//-------------------------------------------------------------------------------
+// Exact: screen x,y are linear in the projected coordinates (see screen2map).
+// On the cylindrical projections the centre is kept within one turn
+// (a turn is 2*pi*a in projected metres, as in map2screen).
+void Projection_libproj::translateScreen (int di, int dj)
+{
+	CX -= di / scale;
+	CY += dj / scale;
+	if (cylindrical) {
+		const double turn = 2.0*M_PI*6378137.0 / 111319.0;
+		while (CX > turn/2)  CX -= turn;
+		while (CX < -turn/2) CX += turn;
+	}
+	updateBoundaries();
+}
 //-------------------------------------------------------------------------------
 void Projection_libproj::screen2map(int i, int j, double *x, double *y) const
 {

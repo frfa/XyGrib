@@ -17,6 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
 #include "SelfTest.h"
+#include <QSet>
+#include "LonLatGrid.h"
+#include <climits>
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -46,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPushButton>
 #include <QWindow>
 
@@ -138,6 +142,10 @@ int SelfTest::run ()
     checkTls();
     checkGrib();
     checkRender();
+    checkPan();
+    checkPanMatch();
+    checkGridSpacing();
+    checkZoomMatch();
     checkMeteotable();
     if (online)
         checkDownloads();
@@ -196,6 +204,14 @@ void SelfTest::evaluate ()
         fail("test GRIB file not decoded or not shown");
     if (!report.value("render").toObject()["ok"].toBool())
         fail("map not rendered");
+    if (!report.value("pan").toObject()["ok"].toBool())
+        fail("map drag: " + report.value("pan").toObject()["error"].toString());
+    if (!report.value("panMatch").toObject()["ok"].toBool())
+        fail("map drag: " + report.value("panMatch").toObject()["error"].toString());
+    if (!report.value("gridSpacing").toObject()["ok"].toBool())
+        fail("lon/lat grid: " + report.value("gridSpacing").toObject()["error"].toString());
+    if (!report.value("zoomMatch").toObject()["ok"].toBool())
+        fail("wheel zoom: " + report.value("zoomMatch").toObject()["error"].toString());
     if (!report.value("meteotable").toObject()["ok"].toBool())
         fail("meteotable empty or not exported");
     const QJsonObject dl = report.value("downloads").toObject();
@@ -384,6 +400,394 @@ void SelfTest::checkRender ()
     r["noText"] = save("map_notext.png");
     r["ok"] = r["full"].toBool() && r["noText"].toBool();
     report["render"] = r;
+}
+
+//---------------------------------------------------------------------
+// Drags the map with the mouse, as a user does (a move every 8 ms), and
+// times each frame. Each move shows the last drawn map shifted (fast); the
+// map is drawn again in the background meanwhile, for the view of the
+// moment, and after the release. Checks that the map point grabbed stays
+// under the cursor, that the map was redrawn fully during the drag, and
+// not left as a preview after it. The timings are reported, not checked:
+// they depend on the machine.
+// Waits as the application does between a user's moves: in the event
+// loop, idle (a loop calling processEvents() would keep a core busy, and
+// the map drawn in the background, at a lower priority, would wait).
+static void idleWait (int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+void SelfTest::checkPan ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    auto fail = [&](const QString &why) {
+        r["ok"] = false;
+        r["error"] = why;
+        report["pan"] = r;
+    };
+    if (!terre->isVisible()) {
+        fail("map widget not visible");
+        return;
+    }
+    terre->setMouseLeftSelect(false);	// plain left drag pans
+    terre->setProjection(win->proj);	// back to the widget's size
+    QElapsedTimer t;
+    t.start();
+    terre->repaint();
+    r["fullRedrawMs"] = t.nsecsElapsed() / 1e6;
+
+    const QPoint start(terre->width() / 2, terre->height() / 2);
+    double lon0, lat0;
+    win->proj->screen2map(start.x(), start.y(), &lon0, &lat0);
+    auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(terre, &e);
+    };
+    mouse(QEvent::MouseButtonPress, start, Qt::LeftButton);
+    terre->repaint();
+
+    const int moves = 60;
+    const QPoint step(6, 3);
+    QPoint pos = start;
+    double total = 0, worst = 0, staleMax = 0;
+    bool previewed = true;
+    const int drawsBefore = terre->fullDrawCount();
+    QElapsedTimer sinceFull, drag;
+    sinceFull.start();
+    drag.start();
+    int lastCount = drawsBefore;
+    for (int i = 0; i < moves; i++) {
+        pos += step;
+        // the move and everything it triggers until the screen shows it
+        t.restart();
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+        terre->repaint();
+        const double ms = t.nsecsElapsed() / 1e6;
+        total += ms;
+        worst = qMax(worst, ms);
+        previewed = previewed && terre->isPreviewing();
+        // the user's hand: next move 8 ms later, events handled meanwhile
+        idleWait(8);
+        if (terre->fullDrawCount() != lastCount) {
+            lastCount = terre->fullDrawCount();
+            sinceFull.restart();
+        }
+        staleMax = qMax(staleMax, double(sinceFull.elapsed()));
+    }
+    const int drawsDuring = terre->fullDrawCount() - drawsBefore;
+    r["dragMs"] = double(drag.elapsed());
+    r["fullRedrawsDuringDrag"] = drawsDuring;
+    r["maxMsWithoutFullRedraw"] = staleMax;
+    double lon1, lat1;
+    win->proj->screen2map(pos.x(), pos.y(), &lon1, &lat1);
+    mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+    t.restart();
+    terre->repaint();
+    r["releaseFrameMs"] = t.nsecsElapsed() / 1e6;
+    // the drawing of the last view goes on in the background
+    t.restart();
+    terre->finishRendering();
+    terre->repaint();
+    r["releaseRedrawMs"] = t.nsecsElapsed() / 1e6;
+    r["dragFrameMsAvg"] = total / moves;
+    r["dragFrameMsMax"] = worst;
+    r["moves"] = moves;
+    r["previewedEveryMove"] = previewed;
+    terre->setMouseLeftSelect(true);
+
+    // Grabbed point under the cursor: within a screen pixel or so
+    int x0, y0, x1, y1;
+    win->proj->map2screen(lon0, lat0, &x0, &y0);
+    win->proj->map2screen(lon1, lat1, &x1, &y1);
+    const int drift = qMax(qAbs(x0 - pos.x()), qAbs(y0 - pos.y()));
+    r["grabbedPointDriftPx"] = drift;
+    if (!previewed)
+        return fail("a drag move redrew the whole map instead of shifting it");
+    if (drawsDuring < 2)
+        return fail(QString("map redrawn fully only %1 time(s) during a %2 ms drag")
+                    .arg(drawsDuring).arg(r["dragMs"].toDouble()));
+    if (terre->isPreviewing())
+        return fail("still previewing after the release");
+    if (drift > 2)
+        return fail(QString("grabbed point drifted %1 px from the cursor").arg(drift));
+    r["ok"] = true;
+    report["pan"] = r;
+}
+
+//---------------------------------------------------------------------
+// The shifted map shown while dragging must be where the full redraw puts
+// it: otherwise the map jumps at each full redraw. For each projection and
+// view (Europe, Atlantic, Atlantic zoomed in; wind arrows, cities, isobar
+// labels on): drag, take the preview image, release (full redraw at the
+// same place), and find the shift that best lines the two images up:
+// (0,0) expected, and then nearly no difference (antialiasing only).
+// Both images in QImage::Format_RGB32 (read straight from memory: on a
+// slow machine without hardware acceleration, QImage::pixel() in a shift
+// search took longer than the whole self-test may)
+static int meanDiff (const QImage &a, const QImage &b, int dx, int dy, QRect zone)
+{
+    qint64 sum = 0, n = 0;
+    for (int y = zone.top(); y <= zone.bottom(); y += 2) {
+        const QRgb *la = reinterpret_cast<const QRgb*>(a.constScanLine(y + dy));
+        const QRgb *lb = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        for (int x = zone.left(); x <= zone.right(); x += 2) {
+            const QRgb p = la[x + dx], q = lb[x];
+            sum += qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q))
+                   + qAbs(qBlue(p) - qBlue(q));
+            n ++;
+        }
+    }
+    return n ? int(sum * 100 / n) : 0;	// x100: mean difference per pixel
+}
+
+void SelfTest::checkPanMatch ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+        {"miller", win->menuBar->acMap_PROJ_MILLER},
+        {"centralCyl", win->menuBar->acMap_PROJ_CENTRAL_CYL},
+        {"equCyl", win->menuBar->acMap_PROJ_EQU_CYL},
+    };
+    auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(terre, &e);
+    };
+    struct View { const char *name; double x0, y0, x1, y1; };
+    const View views[] = {
+        {"europe",   -5, 42, 15, 55},
+        {"atlantic", -45, 25, -5, 55},	// test.grib2 has data east of 15W only
+        {"atlanticZoom", -30, 40, -28, 41.5},
+    };
+    QString errors;
+    terre->setMouseLeftSelect(false);
+    terre->setDrawWindArrows(true);
+    terre->setCitiesNamesLevel(2);
+    terre->setDrawIsobarsLabels(true);
+    // Coastline detail fixed: it is chosen from the visible area at each
+    // redraw and may change during a drag (as before smooth panning); here
+    // only the positions are compared.
+    const int userQuality = terre->getMapQuality();
+    terre->setMapQuality(0);
+    for (const auto &p : projections) {
+      QJsonObject byView;
+      for (const View &v : views) {
+        QJsonObject o;
+        const QString name = p.first + "_" + v.name;
+        p.second->trigger();
+        win->proj->setVisibleArea(v.x0, v.y0, v.x1, v.y1);
+        terre->setProjection(win->proj);
+        terre->repaint();
+
+        QPoint pos(terre->width() / 3, terre->height() / 3);
+        mouse(QEvent::MouseButtonPress, pos, Qt::LeftButton);
+        for (int i = 0; i < 60; i++) {	// as in checkPan: hand speed
+            pos += QPoint(5, 3);
+            mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+            terre->repaint();
+            idleWait(8);
+        }
+        // One more move, shown as a preview: if that move made a full
+        // redraw due (slow machines: the last one is long past), let it be
+        // done and move again, right after it.
+        QImage preview;
+        bool wasPreview = false;
+        for (int tries = 0; tries < 10 && !wasPreview; tries++) {
+            terre->repaint();	// does the full redraw if one is due
+            pos += QPoint(7, 4);
+            mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+            if (terre->isPreviewing() && !terre->isFullRedrawDue()) {
+                const int before = terre->fullDrawCount();
+                preview = terre->grab().toImage();
+                wasPreview = terre->fullDrawCount() == before;
+            }
+        }
+        const int drawsAtPreview = terre->fullDrawCount();
+        mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+        terre->finishRendering();	// drawn in the background
+        const QImage full = terre->grab().toImage();
+        // a new image, drawn for the view after the last move
+        const bool redrawn = terre->fullDrawCount() > drawsAtPreview;
+
+        // Inner zone, at most 240x240 px around the centre: away from the
+        // preview's empty edges and the cartouche, with room for the shifts
+        const int m = 20;
+        // in the image's pixels: device pixels (2 per widget pixel on a
+        // phone), the widget's would not be its centre
+        const int iw = full.width(), ih = full.height();
+        const int zw = qMin(240, iw / 2 - 2 * m);
+        const int zh = qMin(240, ih / 2 - 2 * m);
+        const QRect zone(iw / 2 - zw / 2, ih / 2 - zh / 2, zw, zh);
+        const QImage pv = preview.convertToFormat(QImage::Format_RGB32);
+        const QImage fu = full.convertToFormat(QImage::Format_RGB32);
+        // Lined up is the expected case: search the shift only otherwise
+        int best = meanDiff(pv, fu, 0, 0, zone), bx = 0, by = 0;
+        if (best > 300)
+            for (int dy = -m; dy <= m; dy++)
+                for (int dx = -m; dx <= m; dx++) {
+                    const int d = meanDiff(pv, fu, dx, dy, zone);
+                    if (d < best) { best = d; bx = dx; by = dy; }
+                }
+        o["previewGrabbed"] = wasPreview;
+        o["redrawnAfterPreview"] = redrawn;
+        o["bestShiftX"] = bx;
+        o["bestShiftY"] = by;
+        o["diffAtBest"] = best / 100.0;
+        o["diffAtZero"] = meanDiff(pv, fu, 0, 0, zone) / 100.0;
+        preview.save(outDir + "/pan_" + name + "_preview.png");
+        full.save(outDir + "/pan_" + name + "_full.png");
+        if (!wasPreview)
+            errors += name + ": preview not grabbed; ";
+        else if (!redrawn)
+            errors += name + ": map not redrawn after the preview; ";
+        else if (bx != 0 || by != 0)
+            errors += QString("%1: full redraw %2,%3 px away from the preview; ")
+                      .arg(name).arg(bx).arg(by);
+        // jumps measured before the fixes: 6.8 (cartouche, rounding) to 22
+        // (wind arrows on a screen grid); a colour-map edge exactly between
+        // two pixel rows can still flip a row: about 2
+        else if (o["diffAtZero"].toDouble() > 3.0)
+            errors += QString("%1: full redraw differs from the preview (%2); ")
+                      .arg(name).arg(o["diffAtZero"].toDouble());
+        byView[v.name] = o;
+      }
+      r[p.first] = byView;
+    }
+    terre->setMouseLeftSelect(true);
+    terre->setMapQuality(userQuality);
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["panMatch"] = r;
+}
+
+//---------------------------------------------------------------------
+// Wheel zoom: the last image is shown scaled around the centre until the
+// new one is drawn. It must be where the new one puts the map (lines,
+// coasts); the scaled text and line widths differ, so the difference is
+// only reported, and the best shift must be (0,0).
+void SelfTest::checkZoomMatch ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    QString errors;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+    };
+    const int userQuality = terre->getMapQuality();
+    terre->setMapQuality(0);
+    terre->setCitiesNamesLevel(0);	// text is not scaled with the map
+    terre->setDrawIsobarsLabels(false);
+    terre->setDrawWindArrows(false);
+    for (const auto &p : projections) {
+        QJsonObject o;
+        p.second->trigger();
+        win->proj->setVisibleArea(-30, 35, 10, 58);
+        terre->setProjection(win->proj);
+        terre->repaint();
+        terre->finishRendering();
+        const QPoint c(terre->width() / 2, terre->height() / 2);
+        // one notch in: x1.24 around the centre
+        QWheelEvent e(QPointF(c), QPointF(terre->mapToGlobal(c)), QPoint(), QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        const int drawsBefore = terre->fullDrawCount();
+        QCoreApplication::sendEvent(terre, &e);
+        const QImage preview = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const bool wasPreview = terre->fullDrawCount() == drawsBefore && terre->isPreviewing();
+        terre->finishRendering();
+        const QImage full = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const int m = 6;
+        // the zoom's centre, in the image's (device) pixels
+        const int iw = full.width(), ih = full.height();
+        const int zw = qMin(240, iw / 2 - 2 * m);
+        const int zh = qMin(240, ih / 2 - 2 * m);
+        const QRect zone(iw / 2 - zw / 2, ih / 2 - zh / 2, zw, zh);
+        int best = INT_MAX, bx = 0, by = 0;
+        for (int dy = -m; dy <= m; dy++)
+            for (int dx = -m; dx <= m; dx++) {
+                const int d = meanDiff(preview, full, dx, dy, zone);
+                if (d < best) { best = d; bx = dx; by = dy; }
+            }
+        // The map image has the widget's pixels; on a screen with 2 device
+        // pixels per widget pixel, the scaled preview can only be placed to
+        // half a map pixel: 1 device pixel
+        const int tolerance = int(terre->devicePixelRatioF() / 2);
+        o["previewGrabbed"] = wasPreview;
+        o["bestShiftX"] = bx;
+        o["bestShiftY"] = by;
+        o["toleranceDevicePx"] = tolerance;
+        o["diffAtBest"] = best / 100.0;
+        preview.save(outDir + "/zoom_" + p.first + "_preview.png");
+        full.save(outDir + "/zoom_" + p.first + "_full.png");
+        if (!wasPreview)
+            errors += p.first + ": wheel zoom redrew at once instead of scaling the last map; ";
+        else if (qAbs(bx) > tolerance || qAbs(by) > tolerance)
+            errors += QString("%1: redrawn map %2,%3 px away from the zoomed one; ")
+                      .arg(p.first).arg(bx).arg(by);
+        r[p.first] = o;
+    }
+    terre->setMapQuality(userQuality);
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["zoomMatch"] = r;
+}
+
+//---------------------------------------------------------------------
+// The lon/lat grid's spacing must depend on the zoom only: dragging the
+// map must not change it (it did when an edge crossed a whole degree, and
+// with the latitude on Mercator/Miller). For each projection, several
+// zooms, many positions reached with exact pixel shifts.
+void SelfTest::checkGridSpacing ()
+{
+    QJsonObject r;
+    QString errors;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+        {"miller", win->menuBar->acMap_PROJ_MILLER},
+        {"centralCyl", win->menuBar->acMap_PROJ_CENTRAL_CYL},
+        {"equCyl", win->menuBar->acMap_PROJ_EQU_CYL},
+    };
+    const double areas[][4] = { {-5, 42, 15, 55}, {-45, 25, -5, 55}, {-30, 40, -28, 41.5},
+                                {-60, 0, 40, 70} };
+    LonLatGrid grid;
+    for (const auto &p : projections) {
+        p.second->trigger();
+        QJsonArray found;
+        for (const auto &a : areas) {
+            win->proj->setVisibleArea(a[0], a[1], a[2], a[3]);
+            QSet<double> spacings;
+            for (int k = 0; k < 400; k++) {	// a long diagonal drag, both ways
+                win->proj->translateScreen(k < 200 ? 7 : -9, k < 200 ? 5 : -6);
+                spacings.insert(grid.spacing(win->proj));
+            }
+            QJsonArray s;
+            for (double v : spacings)
+                s.append(v);
+            found.append(s);
+            if (spacings.size() != 1)
+                errors += QString("%1 (area %2,%3): %4 different spacings while dragging; ")
+                          .arg(p.first).arg(a[0]).arg(a[1]).arg(spacings.size());
+        }
+        r[p.first] = found;
+    }
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["gridSpacing"] = r;
 }
 
 //---------------------------------------------------------------------

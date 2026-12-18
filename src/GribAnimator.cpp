@@ -283,6 +283,13 @@ void GribAnimator::createImages()
 	int num=0;
 	// XXX hack, find if we have been destroyed by processEvents() loop
 	QPointer<GribAnimator> ref = this;
+	// The frames are drawn with the map's plotter and coastlines: no
+	// background map drawing meanwhile (events are processed between them)
+	struct HoldMapRendering {
+		QPointer<Terrain> t;
+		explicit HoldMapRendering (Terrain *terre) : t(terre) { t->holdRendering(true); }
+		~HoldMapRendering () { if (t) t->holdRendering(false); }
+	} hold (terre);
 
 	stackWidgets->setCurrentWidget(createAnimProgressBar);
     lbmessage->setFont(Font::getFont(FONT_StatusBar));
@@ -386,6 +393,7 @@ GribAnimator::GribAnimator (Terrain *terre)
         this->setStyleSheet(animStyleSheet);
 
     this->terre = terre;
+	terre->waitForRender();	// the drawer is copied: not while it draws
 	this->gribplot = terre->getGriddedPlotter();
 	
 	this->proj     = terre->getProjection()->clone();
