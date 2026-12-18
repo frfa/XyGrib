@@ -510,16 +510,22 @@ void SelfTest::checkPan ()
 // labels on): drag, take the preview image, release (full redraw at the
 // same place), and find the shift that best lines the two images up:
 // (0,0) expected, and then nearly no difference (antialiasing only).
+// Both images in QImage::Format_RGB32 (read straight from memory: on a
+// slow machine without hardware acceleration, QImage::pixel() in a shift
+// search took longer than the whole self-test may)
 static int meanDiff (const QImage &a, const QImage &b, int dx, int dy, QRect zone)
 {
     qint64 sum = 0, n = 0;
-    for (int y = zone.top(); y <= zone.bottom(); y += 2)
+    for (int y = zone.top(); y <= zone.bottom(); y += 2) {
+        const QRgb *la = reinterpret_cast<const QRgb*>(a.constScanLine(y + dy));
+        const QRgb *lb = reinterpret_cast<const QRgb*>(b.constScanLine(y));
         for (int x = zone.left(); x <= zone.right(); x += 2) {
-            const QRgb p = a.pixel(x + dx, y + dy), q = b.pixel(x, y);
+            const QRgb p = la[x + dx], q = lb[x];
             sum += qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q))
                    + qAbs(qBlue(p) - qBlue(q));
             n ++;
         }
+    }
     return n ? int(sum * 100 / n) : 0;	// x100: mean difference per pixel
 }
 
@@ -594,22 +600,27 @@ void SelfTest::checkPanMatch ()
         mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
         const QImage full = terre->grab().toImage();
 
-        // inner zone: away from the preview's empty edges and the
-        // cartouche (fixed on screen, moves with the preview)
+        // Inner zone, at most 240x240 px around the centre: away from the
+        // preview's empty edges and the cartouche, with room for the shifts
         const int m = 20;
-        const QRect zone(terre->width() / 4 + m, terre->height() / 4 + m,
-                         terre->width() / 2 - 2 * m, terre->height() / 2 - 2 * m);
-        int best = INT_MAX, bx = 0, by = 0;
-        for (int dy = -m; dy <= m; dy++)
-            for (int dx = -m; dx <= m; dx++) {
-                const int d = meanDiff(preview, full, dx, dy, zone);
-                if (d < best) { best = d; bx = dx; by = dy; }
-            }
+        const int zw = qMin(240, terre->width() / 2 - 2 * m);
+        const int zh = qMin(240, terre->height() / 2 - 2 * m);
+        const QRect zone(terre->width() / 2 - zw / 2, terre->height() / 2 - zh / 2, zw, zh);
+        const QImage pv = preview.convertToFormat(QImage::Format_RGB32);
+        const QImage fu = full.convertToFormat(QImage::Format_RGB32);
+        // Lined up is the expected case: search the shift only otherwise
+        int best = meanDiff(pv, fu, 0, 0, zone), bx = 0, by = 0;
+        if (best > 300)
+            for (int dy = -m; dy <= m; dy++)
+                for (int dx = -m; dx <= m; dx++) {
+                    const int d = meanDiff(pv, fu, dx, dy, zone);
+                    if (d < best) { best = d; bx = dx; by = dy; }
+                }
         o["previewGrabbed"] = wasPreview;
         o["bestShiftX"] = bx;
         o["bestShiftY"] = by;
         o["diffAtBest"] = best / 100.0;
-        o["diffAtZero"] = meanDiff(preview, full, 0, 0, zone) / 100.0;
+        o["diffAtZero"] = meanDiff(pv, fu, 0, 0, zone) / 100.0;
         preview.save(outDir + "/pan_" + name + "_preview.png");
         full.save(outDir + "/pan_" + name + "_full.png");
         if (!wasPreview)
