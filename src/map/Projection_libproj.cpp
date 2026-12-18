@@ -155,15 +155,15 @@ void Projection_libproj::map2screen(double x, double y, int *i, int *j) const
 	data.v =  y * DEG_TO_RAD;
 	data.u =  x * DEG_TO_RAD;
 	res = pj_fwd(data, libProj);
-	*i =  (int) floor (W/2.0 + scale * ((res.u+xturns)/111319.0-CX) + ROUND_HALF);
-	*j =  (int) floor (H/2.0 - scale * (res.v/111319.0-CY) + ROUND_HALF);
+	*i =  screenPixel (W/2.0 + scale * ((res.u+xturns)/111319.0-CX));
+	*j =  screenPixel (H/2.0 - scale * (res.v/111319.0-CY));
 #else
 	// A bare "+proj=..." operation works in radians (unlike CRS-to-CRS
 	// transformations), so convert as the old pj_fwd() path did.
 	data = proj_coord(proj_torad(x), proj_torad(y), 0, 0);
 	res = proj_trans(libProj, PJ_FWD, data);
-	*i =  (int) floor (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX) + ROUND_HALF);
-	*j =  (int) floor (H/2.0 - scale * (res.uv.v/111319.0-CY) + ROUND_HALF);
+	*i =  screenPixel (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX));
+	*j =  screenPixel (H/2.0 - scale * (res.uv.v/111319.0-CY));
 #endif
 	//printf("PROJ   map2screen (%f %f) -> (%3d %3d)\n", x,y, *i,*j);
 }

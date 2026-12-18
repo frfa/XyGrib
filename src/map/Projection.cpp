@@ -238,8 +238,8 @@ void Projection_ZYGRIB::map2screen (double x, double y, int *i, int *j) const
 	// floor(v+0.5), not (int)(v+0.5): the cast rounds negative values
 	// towards zero, so points left of or above the centre were placed 1 px
 	// off, and the map did not move as a whole when dragged.
-	*i =  W/2 + (int) floor (scale * (x-CX) + ROUND_HALF);
-	*j =  H/2 - (int) floor (scaley * (y-CY) + ROUND_HALF);
+	*i =  W/2 + screenPixel (scale * (x-CX));
+	*j =  H/2 - screenPixel (scaley * (y-CY));
 //printf("Projection_ZYGRIB::map2screen: x= %g   %d\n", x, *i);
 }
 

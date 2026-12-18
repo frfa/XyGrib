@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #ifndef PROJECTION_H
 #define PROJECTION_H
+#include <cmath>
 #include <QObject>
 #include <cstdio>
 //#define ACCEPT_USE_OF_DEPRECATED_PROJ_API_H
@@ -34,6 +35,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // centre moved by drags picked one or the other, so they jumped by 1 px
 // from one redraw to the next.
 #define ROUND_HALF (0.5 + 1e-6)
+// floor(v + ROUND_HALF) as an int. Points very far away (a pole in the
+// central cylindrical projection is at infinity, tan(90)) are kept at
+// 5e8 px: converting such a value to int was undefined (INT_MIN), and Qt's
+// rectangles overflowed with it.
+inline int screenPixel (double v)
+{
+    if (std::isnan(v))
+        return 0;
+    v = std::floor(v + ROUND_HALF);
+    return v > 5e8 ? 500000000 : v < -5e8 ? -500000000 : (int) v;
+}
 
 class Projection : public QObject
 {
