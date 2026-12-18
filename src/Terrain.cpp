@@ -59,6 +59,14 @@ Terrain::Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader
     timerZoomWheel->setSingleShot(true);
     connect(timerZoomWheel, SIGNAL(timeout()), this, SLOT(slotTimerZoomWheel()));
     deltaZoomWheel = 1.0;
+
+    timerPreviewRedraw = new QTimer(this);
+    assert(timerPreviewRedraw);
+    timerPreviewRedraw->setSingleShot(true);
+    connect(timerPreviewRedraw, SIGNAL(timeout()), this, SLOT(slotTimerPreviewRedraw()));
+    previewActive = false;
+    previewNeedsSnapshot = false;
+    previewScale = 1.0;
     
 	//---------------------------------------------------
 	drawer = new MapDrawer(gshhsReader);
@@ -206,6 +214,56 @@ void Terrain::draw_Orthodromie(QPainter &pnt)
 }
 
 //---------------------------------------------------------
+// Fast preview while panning / wheel-zooming
+//---------------------------------------------------------
+// Takes the last fully drawn map as the preview image.
+// Returns false if there is none of the widget's size yet: the caller then
+// redraws fully, as before.
+bool Terrain::startPreview()
+{
+    if (previewActive)
+        return true;
+    if (drawer->imgAll == nullptr || drawer->imgAll->size() != size())
+        return false;
+    previewPixmap = *drawer->imgAll;	// implicitly shared: no copy
+    previewOffset = QPointF(0, 0);
+    previewScale = 1.0;
+    previewNeedsSnapshot = false;
+    previewActive = true;
+    return true;
+}
+//---------------------------------------------------------
+void Terrain::stopPreview()
+{
+    timerPreviewRedraw->stop();
+    previewActive = false;
+    previewNeedsSnapshot = false;
+    previewPixmap = QPixmap();
+    previewOffset = QPointF(0, 0);
+    previewScale = 1.0;
+}
+//---------------------------------------------------------
+void Terrain::movePOIs()
+{
+	QList<POI*> lpois = getListPOIs();
+	for (auto lpoi : lpois) {
+		lpoi->setProjection(proj);
+	}
+}
+//---------------------------------------------------------
+// A pause while the map is held during a drag: draw it fully at its
+// current position, then go on previewing from that new image.
+void Terrain::slotTimerPreviewRedraw()
+{
+    if (previewActive && isDraggingMapEnCours) {
+        previewNeedsSnapshot = true;
+        isEarthMapValid = false;
+        mustRedraw = true;
+        update();
+    }
+}
+
+//---------------------------------------------------------
 void Terrain::indicateWaitingMap()
 {
     pleaseWait = true;   // Affiche un message d'attente
@@ -214,6 +272,7 @@ void Terrain::indicateWaitingMap()
 //-------------------------------------------------------
 void Terrain::setProjection(Projection *proj)
 { 
+    stopPreview();
     indicateWaitingMap();
     this->proj = proj;
     proj->setScreenSize( width(), height());
@@ -914,9 +973,15 @@ void  Terrain::wheelEvent(QWheelEvent * e)
         return;
     }
 
+    // Show the last map scaled around the centre (proj->zoom keeps the
+    // centre) and redraw fully only once the wheel has stopped.
+    if (startPreview()) {
+        previewScale *= k;
+        update();
+    }
 	// Le timer évite les multiples update() pendant les changements de taille
     timerZoomWheel->stop();	 // pas d'update() tout de suite
-    timerZoomWheel->start(10); // update() seulement après une petite inactivité
+    timerZoomWheel->start(previewActive ? 250 : 10);
 }
 //---------------------------------------------------------
 void Terrain::slotTimerZoomWheel () {
@@ -1025,7 +1090,18 @@ void Terrain::mouseMoveEvent (QMouseEvent * e)
 		double x, y;
 		proj->screen2map (lastMouseX, lastMouseY, &x, &y);
 		proj->setMapPointInScreen (x, y, e->x(), e->y());
-		setProjection (proj);
+		// Shift the last drawn map instead of redrawing it all on each
+		// move; the full redraw follows the release (setProjection) or a
+		// pause (timerPreviewRedraw).
+		if (startPreview()) {
+			previewOffset += QPointF(e->x() - lastMouseX, e->y() - lastMouseY);
+			movePOIs();
+			update();
+			timerPreviewRedraw->start(300);
+		}
+		else {
+			setProjection (proj);
+		}
     }
     else if (isSelectionZoneEnCours)
     {
@@ -1093,6 +1169,17 @@ void Terrain::slotTimerResize () {
 //---------------------------------------------------------
 void Terrain::paintEvent(QPaintEvent *)
 {
+    if (previewActive && !previewNeedsSnapshot) {
+        // Fast path: one image copy, shifted (drag) and scaled (wheel)
+        QPainter pnt (this);
+        pnt.fillRect(rect(), drawer->seaColor);
+        pnt.translate(previewOffset);
+        pnt.translate(width()/2.0, height()/2.0);
+        pnt.scale(previewScale, previewScale);
+        pnt.translate(-width()/2.0, -height()/2.0);
+        pnt.drawPixmap(0, 0, previewPixmap);
+        return;
+    }
     QPainter pnt (this);
     QColor transp;
     int r = 100;
@@ -1115,6 +1202,14 @@ void Terrain::paintEvent(QPaintEvent *)
 		isEarthMapValid = true;
 		mustRedraw = false;
 		pleaseWait = false;
+
+		if (previewActive && previewNeedsSnapshot && drawer->imgAll) {
+			// redrawn during a drag pause: preview from the new image
+			previewPixmap = *drawer->imgAll;
+			previewOffset = QPointF(0, 0);
+			previewScale = 1.0;
+			previewNeedsSnapshot = false;
+		}
         
         if (selX0!=selX1 && selY0!=selY1) {
             // Draw the rectangle of the selected zone

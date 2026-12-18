@@ -138,6 +138,7 @@ int SelfTest::run ()
     checkTls();
     checkGrib();
     checkRender();
+    checkPan();
     checkMeteotable();
     if (online)
         checkDownloads();
@@ -196,6 +197,8 @@ void SelfTest::evaluate ()
         fail("test GRIB file not decoded or not shown");
     if (!report.value("render").toObject()["ok"].toBool())
         fail("map not rendered");
+    if (!report.value("pan").toObject()["ok"].toBool())
+        fail("map drag: " + report.value("pan").toObject()["error"].toString());
     if (!report.value("meteotable").toObject()["ok"].toBool())
         fail("meteotable empty or not exported");
     const QJsonObject dl = report.value("downloads").toObject();
@@ -384,6 +387,86 @@ void SelfTest::checkRender ()
     r["noText"] = save("map_notext.png");
     r["ok"] = r["full"].toBool() && r["noText"].toBool();
     report["render"] = r;
+}
+
+//---------------------------------------------------------------------
+// Drags the map with the mouse, as a user does, and times each frame.
+// While dragging, the last drawn map is shown shifted (fast); one full
+// redraw follows the release. Checks that the map point grabbed stays under
+// the cursor and that the drag ends with a full redraw. The timings are
+// reported, not checked: they depend on the machine.
+void SelfTest::checkPan ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    auto fail = [&](const QString &why) {
+        r["ok"] = false;
+        r["error"] = why;
+        report["pan"] = r;
+    };
+    if (!terre->isVisible()) {
+        fail("map widget not visible");
+        return;
+    }
+    terre->setMouseLeftSelect(false);	// plain left drag pans
+    terre->setProjection(win->proj);	// back to the widget's size
+    QElapsedTimer t;
+    t.start();
+    terre->repaint();
+    r["fullRedrawMs"] = t.nsecsElapsed() / 1e6;
+
+    const QPoint start(terre->width() / 2, terre->height() / 2);
+    double lon0, lat0;
+    win->proj->screen2map(start.x(), start.y(), &lon0, &lat0);
+    auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(terre, &e);
+    };
+    mouse(QEvent::MouseButtonPress, start, Qt::LeftButton);
+    terre->repaint();
+
+    const int moves = 40;
+    const QPoint step(6, 3);
+    QPoint pos = start;
+    double total = 0, worst = 0;
+    bool previewed = true;
+    for (int i = 0; i < moves; i++) {
+        pos += step;
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+        t.restart();
+        terre->repaint();
+        const double ms = t.nsecsElapsed() / 1e6;
+        total += ms;
+        worst = qMax(worst, ms);
+        previewed = previewed && terre->isPreviewing();
+    }
+    double lon1, lat1;
+    win->proj->screen2map(pos.x(), pos.y(), &lon1, &lat1);
+    mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+    t.restart();
+    terre->repaint();
+    r["releaseRedrawMs"] = t.nsecsElapsed() / 1e6;
+    r["dragFrameMsAvg"] = total / moves;
+    r["dragFrameMsMax"] = worst;
+    r["moves"] = moves;
+    r["previewedEveryMove"] = previewed;
+    terre->setMouseLeftSelect(true);
+
+    // Grabbed point under the cursor: within a screen pixel or so
+    int x0, y0, x1, y1;
+    win->proj->map2screen(lon0, lat0, &x0, &y0);
+    win->proj->map2screen(lon1, lat1, &x1, &y1);
+    const int drift = qMax(qAbs(x0 - pos.x()), qAbs(y0 - pos.y()));
+    r["grabbedPointDriftPx"] = drift;
+    if (!previewed)
+        return fail("a drag move redrew the whole map instead of shifting it");
+    if (terre->isPreviewing())
+        return fail("still previewing after the release");
+    if (drift > 2)
+        return fail(QString("grabbed point drifted %1 px from the cursor").arg(drift));
+    r["ok"] = true;
+    report["pan"] = r;
 }
 
 //---------------------------------------------------------------------

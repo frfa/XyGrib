@@ -57,6 +57,7 @@ public:
 
 	//--------------------------------------------------------
 	GriddedPlotter  *getGriddedPlotter ();
+	bool  isPreviewing () const { return previewActive; }	// shifted/scaled last map shown
 	//--------------------------------------------------------
 	
     void  indicateWaitingMap();    // Affiche un message d'attente
@@ -149,6 +150,7 @@ public slots :
 	
     void slotTimerResize();
     void slotTimerZoomWheel();
+    void slotTimerPreviewRedraw();
     void slotMustRedraw();
     
 signals:
@@ -178,6 +180,20 @@ private:
 
     QTimer      *timerResize;
     QTimer      *timerZoomWheel;
+
+    // Fast preview while panning or wheel-zooming: the last fully drawn
+    // map is shown shifted/scaled instead of redrawing everything on each
+    // mouse move. A full redraw follows the release, the end of the wheel
+    // gesture, or a short pause during a drag.
+    QTimer      *timerPreviewRedraw;
+    bool        previewActive;
+    bool        previewNeedsSnapshot;  // full redraw in progress, then re-snapshot
+    QPixmap     previewPixmap;
+    QPointF     previewOffset;
+    double      previewScale;          // around the widget centre (proj->zoom)
+    bool        startPreview();
+    void        stopPreview();
+    void        movePOIs();
     QCursor		myCrossCursor;
     QCursor     enterCursor;
 
