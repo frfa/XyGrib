@@ -235,9 +235,19 @@ void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level)
 	std::vector <QRect*> lsZonesOccupees;
 	std::vector <QRect*>::iterator itz;
 
+	// The cities around the visible area, half a screen width and height
+	// on each side, take part too (their names are clipped): which names are
+	// drawn must not depend on where the screen's edges are, otherwise a
+	// city coming in at an edge while the map is dragged can, from name to
+	// name, change the names in the middle of the screen.
+	const double dx = (proj->getXmax() - proj->getXmin()) / 2;
+	const double dy = (proj->getYmax() - proj->getYmin()) / 2;
+	const double x0 = proj->getXmin() - dx, x1 = proj->getXmax() + dx;
+	const double y0 = proj->getYmin() - dy, y1 = proj->getYmax() + dy;
+	const QRect screen(0, 0, proj->getW(), proj->getH());
 	for (auto p : lsCities) {
         if (  (p->level <= level)
-			&&  proj->isPointVisible(p->x, p->y) ) 
+			&&  p->x >= x0 && p->x <= x1 && p->y >= y0 && p->y <= y1 )
 		{
 			lsVisibleCities.push_back(p);
 		}
@@ -245,7 +255,10 @@ void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level)
 
 	// sort by population
 	//lsVisibleCities.sort (compareCities_sup);
-	std::sort (lsVisibleCities.begin(), lsVisibleCities.end(), compareCities_sup);
+	// stable: cities of the same population (London and City of London in
+	// the data) keep the file's order. std::sort ordered them according to
+	// the other cities in the list, so the name drawn changed while dragging.
+	std::stable_sort (lsVisibleCities.begin(), lsVisibleCities.end(), compareCities_sup);
 
 	// draw if place is free
 	bool freePlace;
@@ -260,7 +273,8 @@ void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level)
 				freePlace = false;
 		}
 		if (freePlace) {
-			city->drawCityName (&pnt, rect);
+			if (rect->intersects(screen))	// others only take the place
+				city->drawCityName (&pnt, rect);
 			lsZonesOccupees.push_back(rect);
 		}
 		else {
