@@ -147,20 +147,35 @@ void Projection_libproj::map2screen(double x, double y, int *i, int *j) const
 	data.v =  y * DEG_TO_RAD;
 	data.u =  x * DEG_TO_RAD;
 	res = pj_fwd(data, libProj);
-	*i =  (int) (W/2.0 + scale * ((res.u+xturns)/111319.0-CX) + 0.5);
-	*j =  (int) (H/2.0 - scale * (res.v/111319.0-CY) + 0.5);
+	*i =  (int) floor (W/2.0 + scale * ((res.u+xturns)/111319.0-CX) + 0.5);
+	*j =  (int) floor (H/2.0 - scale * (res.v/111319.0-CY) + 0.5);
 #else
 	// A bare "+proj=..." operation works in radians (unlike CRS-to-CRS
 	// transformations), so convert as the old pj_fwd() path did.
 	data = proj_coord(proj_torad(x), proj_torad(y), 0, 0);
 	res = proj_trans(libProj, PJ_FWD, data);
-	*i =  (int) (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX) + 0.5);
-	*j =  (int) (H/2.0 - scale * (res.uv.v/111319.0-CY) + 0.5);
+	*i =  (int) floor (W/2.0 + scale * ((res.uv.u+xturns)/111319.0-CX) + 0.5);
+	*j =  (int) floor (H/2.0 - scale * (res.uv.v/111319.0-CY) + 0.5);
 #endif
 	//printf("PROJ   map2screen (%f %f) -> (%3d %3d)\n", x,y, *i,*j);
 }
 
 
+//-------------------------------------------------------------------------------
+// Exact: screen x,y are linear in the projected coordinates (see screen2map).
+// On the cylindrical projections the centre is kept within one turn
+// (a turn is 2*pi*a in projected metres, as in map2screen).
+void Projection_libproj::translateScreen (int di, int dj)
+{
+	CX -= di / scale;
+	CY += dj / scale;
+	if (cylindrical) {
+		const double turn = 2.0*M_PI*6378137.0 / 111319.0;
+		while (CX > turn/2)  CX -= turn;
+		while (CX < -turn/2) CX += turn;
+	}
+	updateBoundaries();
+}
 //-------------------------------------------------------------------------------
 void Projection_libproj::screen2map(int i, int j, double *x, double *y) const
 {

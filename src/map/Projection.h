@@ -72,6 +72,9 @@ Q_OBJECT
         
         virtual void zoom (double k);
         virtual void move (double dx, double dy);
+        // Moves the map by (di,dj) screen pixels, exactly (dragging): the
+        // map point at (i,j) goes to (i+di, j+dj). Scale unchanged.
+        virtual void translateScreen (int di, int dj);
 
         enum ProjectionType {
 				 PROJ_ZYGRIB,
@@ -114,6 +117,7 @@ class Projection_ZYGRIB : public Projection
 
         virtual void screen2map(int i, int j, double *x, double *y) const;
         virtual void map2screen(double x, double y, int *i, int *j) const;
+        virtual void translateScreen (int di, int dj);
         
         virtual void setVisibleArea(double x0, double y0, double x1, double y1);
         virtual void setScale(double sc);
@@ -135,6 +139,7 @@ class Projection_libproj : public Projection
 	
         virtual void screen2map(int i, int j, double *x, double *y) const;
         virtual void map2screen(double x, double y, int *i, int *j) const;
+        virtual void translateScreen (int di, int dj);
 		
         virtual void setVisibleArea(double x0, double y0, double x1, double y1);
         virtual void setScale(double sc);

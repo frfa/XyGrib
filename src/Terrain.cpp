@@ -286,6 +286,16 @@ void Terrain::scheduleDragRedraw()
 }
 
 //---------------------------------------------------------
+// The cartouche (date, data, layers) is drawn over the map image, not into
+// it, so it stays in its corner while the map image is shifted.
+void Terrain::drawCartoucheOver (QPainter &pnt)
+{
+    if (drawCartouche && currentFileType == DATATYPE_GRIB
+            && griddedPlot != nullptr && griddedPlot->isReaderOk())
+        drawer->draw_Cartouche_Gridded(pnt, proj, griddedPlot);
+}
+
+//---------------------------------------------------------
 void Terrain::indicateWaitingMap()
 {
     pleaseWait = true;   // Affiche un message d'attente
@@ -1114,9 +1124,9 @@ void Terrain::mouseMoveEvent (QMouseEvent * e)
 		// (Going through setVisibleArea() re-fitted the scale and, for
 		// libproj projections, anchored the mean latitude at mid-screen,
 		// which is wrong in Mercator and made the map drift north.)
-		double x, y;
-		proj->screen2map (lastMouseX, lastMouseY, &x, &y);
-		proj->setMapPointInScreen (x, y, e->x(), e->y());
+		// Exact pixel shift (setMapPointInScreen searched for the new
+		// centre to 1e-4 deg only: 1 px wobbles when zoomed in).
+		proj->translateScreen (e->x() - lastMouseX, e->y() - lastMouseY);
 		// Shift the last drawn map instead of redrawing it all on each
 		// move; the full redraw follows the release (setProjection) or a
 		// pause (timerPreviewRedraw).
@@ -1205,6 +1215,8 @@ void Terrain::paintEvent(QPaintEvent *)
         pnt.scale(previewScale, previewScale);
         pnt.translate(-width()/2.0, -height()/2.0);
         pnt.drawPixmap(0, 0, previewPixmap);
+        pnt.resetTransform();
+        drawCartoucheOver(pnt);	// fixed on the screen, not moved
         return;
     }
     QPainter pnt (this);
@@ -1221,7 +1233,8 @@ void Terrain::paintEvent(QPaintEvent *)
         
         // the plotter is not set while a file is being loaded: draw only the map
         if (currentFileType == DATATYPE_GRIB && griddedPlot != nullptr) {
-            drawer->draw_GSHHS_and_GriddedData (pnt, mustRedraw, isEarthMapValid, proj, griddedPlot, drawCartouche);
+            drawer->draw_GSHHS_and_GriddedData (pnt, mustRedraw, isEarthMapValid, proj, griddedPlot, false);
+            drawCartoucheOver(pnt);
         }
         else {
             drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);
@@ -1267,7 +1280,8 @@ void Terrain::paintEvent(QPaintEvent *)
     else {
         // the plotter is not set while a file is being loaded: draw only the map
         if (currentFileType == DATATYPE_GRIB && griddedPlot != nullptr) {
-            drawer->draw_GSHHS_and_GriddedData (pnt, false, true, proj, griddedPlot);
+            drawer->draw_GSHHS_and_GriddedData (pnt, false, true, proj, griddedPlot, false);
+            drawCartoucheOver(pnt);
         }
         else {
             drawer->draw_GSHHS (pnt, mustRedraw, isEarthMapValid, proj);

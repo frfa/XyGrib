@@ -60,6 +60,7 @@ public:
 	GriddedPlotter  *getGriddedPlotter ();
 	bool  isPreviewing () const { return previewActive; }	// shifted/scaled last map shown
 	int   fullDrawCount () const { return nbFullDraws; }	// full map redraws so far
+	int   getMapQuality () const { return quality; }	// user's coastline detail level
 	//--------------------------------------------------------
 	
     void  indicateWaitingMap();    // Affiche un message d'attente
@@ -196,6 +197,7 @@ private:
     bool        startPreview();
     void        stopPreview();
     void        movePOIs();
+    void        drawCartoucheOver (QPainter &pnt);
     // Full redraws during a gesture, as often as the interface stays fluid
     double        lastFullDrawMs;
     QElapsedTimer lastFullDrawEnd;

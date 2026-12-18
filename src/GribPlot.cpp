@@ -183,6 +183,19 @@ void GribPlot::draw_GridPoints (const DataCode &dtc, QPainter &pnt, const Projec
 //==================================================================================
 // Flèches de direction du vent
 //==================================================================================
+//---------------------------------------------------------------------
+// Arrows spread evenly over the screen: the grid is tied to the map (to the
+// point 0E 0N), not to the screen's corner, so the arrows move with the map
+// when it is dragged instead of jumping back to the same screen places at
+// each redraw.
+static void arrowGridStart (const Projection *proj, int space, int *i0, int *j0)
+{
+    int i, j;
+    proj->map2screen(0.0, 0.0, &i, &j);
+    *i0 = ((i % space) + space) % space;
+    *j0 = ((j % space) + space) % space;
+}
+
 void GribPlot::draw_WIND_Arrows (
 				Altitude altitude, 
 				bool barbules, QColor arrowsColor, 
@@ -265,8 +278,10 @@ void GribPlot::draw_WIND_Arrows (
     }
     else
     {	// Flèches uniformément réparties sur l'écran
-		for (j= 0; j<H; j+=space) {
-			for (i= 0; i< W; i+=space) {
+		int i0, j0;
+		arrowGridStart(proj, space, &i0, &j0);
+		for (j=j0; j<H; j+=space) {
+			for (i=i0; i<W; i+=space) {
 				proj->screen2map(i,j, &lon,&lat);
 				if (! recx->isXInMap(lon))
 					lon += 360.0;   // tour du monde ?
@@ -353,8 +368,10 @@ void GribPlot::draw_CURRENT_Arrows (
     else 
     {	// Flèches uniformément réparties sur l'écran
     	int space = currentArrowSpace;
-		for (j=0; j<H; j+=space) {
-			for (i=0; i<W; i+=space) {
+		int i0, j0;
+		arrowGridStart(proj, space, &i0, &j0);
+		for (j=j0; j<H; j+=space) {
+			for (i=i0; i<W; i+=space) {
 				proj->screen2map(i,j, &lon, &lat);
 				if (! recx->isXInMap(lon))
 					lon += 360.0;   // tour du monde ?
@@ -542,8 +559,10 @@ void GribPlot::draw_WAVES_Arrows (
     else
     {	// Flèches uniformément réparties sur l'écran
     	int space = currentArrowSpace;
-		for (j=0; j<H; j+=space) {
-			for (i=0; i<W; i+=space) {
+		int i0, j0;
+		arrowGridStart(proj, space, &i0, &j0);
+		for (j=j0; j<H; j+=space) {
+			for (i=i0; i<W; i+=space) {
 				proj->screen2map(i,j, &lon, &lat);
 				if (!recDir->isXInMap(lon))
 					lon += 360.0;   // tour du monde ?

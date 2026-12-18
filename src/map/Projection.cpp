@@ -86,6 +86,15 @@ void Projection::updateBoundaries () {
 }
 
 //--------------------------------------------------------------
+// Generic way (the projections below do it exactly): put the map point that
+// is at the screen's centre at the centre moved by (di,dj).
+void Projection::translateScreen (int di, int dj)
+{
+	double x, y;
+	screen2map(W/2, H/2, &x, &y);
+	setMapPointInScreen(x, y, W/2 + di, H/2 + dj);
+}
+//-------------------------------------------------------------------------------
 void Projection::setMapPointInScreen (double x,double y,  int pi,int pj)
 {
 	while (x > 180.0) {
@@ -224,11 +233,23 @@ Projection_ZYGRIB::Projection_ZYGRIB (const Projection_ZYGRIB &model)
 void Projection_ZYGRIB::map2screen (double x, double y, int *i, int *j) const
 {
 	double scaley = scale*dscale;
-	*i =  W/2 + (int) (scale * (x-CX) + 0.5);
-	*j =  H/2 - (int) (scaley * (y-CY) + 0.5);
+	// floor(v+0.5), not (int)(v+0.5): the cast rounds negative values
+	// towards zero, so points left of or above the centre were placed 1 px
+	// off, and the map did not move as a whole when dragged.
+	*i =  W/2 + (int) floor (scale * (x-CX) + 0.5);
+	*j =  H/2 - (int) floor (scaley * (y-CY) + 0.5);
 //printf("Projection_ZYGRIB::map2screen: x= %g   %d\n", x, *i);
 }
 
+//-------------------------------------------------------------------------------
+void Projection_ZYGRIB::translateScreen (int di, int dj)
+{
+	CX -= di / scale;
+	CY += dj / (scale*dscale);
+	while (CX > 180.0)  CX -= 360.0;
+	while (CX < -180.0) CX += 360.0;
+	updateBoundaries();
+}
 //-------------------------------------------------------------------------------
 void Projection_ZYGRIB::screen2map (int i, int j, double *x, double *y) const
 {

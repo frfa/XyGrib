@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
 #include "SelfTest.h"
+#include <climits>
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -139,6 +140,7 @@ int SelfTest::run ()
     checkGrib();
     checkRender();
     checkPan();
+    checkPanMatch();
     checkMeteotable();
     if (online)
         checkDownloads();
@@ -199,6 +201,8 @@ void SelfTest::evaluate ()
         fail("map not rendered");
     if (!report.value("pan").toObject()["ok"].toBool())
         fail("map drag: " + report.value("pan").toObject()["error"].toString());
+    if (!report.value("panMatch").toObject()["ok"].toBool())
+        fail("map drag: " + report.value("panMatch").toObject()["error"].toString());
     if (!report.value("meteotable").toObject()["ok"].toBool())
         fail("meteotable empty or not exported");
     const QJsonObject dl = report.value("downloads").toObject();
@@ -492,6 +496,132 @@ void SelfTest::checkPan ()
         return fail(QString("grabbed point drifted %1 px from the cursor").arg(drift));
     r["ok"] = true;
     report["pan"] = r;
+}
+
+//---------------------------------------------------------------------
+// The shifted map shown while dragging must be where the full redraw puts
+// it: otherwise the map jumps at each full redraw. For each projection and
+// view (Europe, Atlantic, Atlantic zoomed in; wind arrows, cities, isobar
+// labels on): drag, take the preview image, release (full redraw at the
+// same place), and find the shift that best lines the two images up:
+// (0,0) expected, and then nearly no difference (antialiasing only).
+static int meanDiff (const QImage &a, const QImage &b, int dx, int dy, QRect zone)
+{
+    qint64 sum = 0, n = 0;
+    for (int y = zone.top(); y <= zone.bottom(); y += 2)
+        for (int x = zone.left(); x <= zone.right(); x += 2) {
+            const QRgb p = a.pixel(x + dx, y + dy), q = b.pixel(x, y);
+            sum += qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q))
+                   + qAbs(qBlue(p) - qBlue(q));
+            n ++;
+        }
+    return n ? int(sum * 100 / n) : 0;	// x100: mean difference per pixel
+}
+
+void SelfTest::checkPanMatch ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+        {"miller", win->menuBar->acMap_PROJ_MILLER},
+        {"centralCyl", win->menuBar->acMap_PROJ_CENTRAL_CYL},
+        {"equCyl", win->menuBar->acMap_PROJ_EQU_CYL},
+    };
+    auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(terre, &e);
+    };
+    struct View { const char *name; double x0, y0, x1, y1; };
+    const View views[] = {
+        {"europe",   -5, 42, 15, 55},
+        {"atlantic", -45, 25, -5, 55},	// test.grib2 has data east of 15W only
+        {"atlanticZoom", -30, 40, -28, 41.5},
+    };
+    QString errors;
+    terre->setMouseLeftSelect(false);
+    terre->setDrawWindArrows(true);
+    terre->setCitiesNamesLevel(2);
+    terre->setDrawIsobarsLabels(true);
+    // Coastline detail fixed: it is chosen from the visible area at each
+    // redraw and may change during a drag (as before smooth panning); here
+    // only the positions are compared.
+    const int userQuality = terre->getMapQuality();
+    terre->setMapQuality(0);
+    for (const auto &p : projections) {
+      QJsonObject byView;
+      for (const View &v : views) {
+        QJsonObject o;
+        const QString name = p.first + "_" + v.name;
+        p.second->trigger();
+        win->proj->setVisibleArea(v.x0, v.y0, v.x1, v.y1);
+        terre->setProjection(win->proj);
+        terre->repaint();
+
+        QPoint pos(terre->width() / 3, terre->height() / 3);
+        mouse(QEvent::MouseButtonPress, pos, Qt::LeftButton);
+        for (int i = 0; i < 60; i++) {	// as in checkPan: hand speed
+            pos += QPoint(5, 3);
+            mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+            terre->repaint();
+            QElapsedTimer wait;
+            wait.start();
+            while (wait.elapsed() < 8)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+        }
+        // one more move right after a full redraw, so the image grabbed
+        // is the preview (the next full redraw is not due yet)
+        terre->repaint();
+        const int before = terre->fullDrawCount();
+        pos += QPoint(7, 4);
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+        const QImage preview = terre->grab().toImage();
+        const bool wasPreview = terre->isPreviewing() && terre->fullDrawCount() == before;
+        mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+        const QImage full = terre->grab().toImage();
+
+        // inner zone: away from the preview's empty edges and the
+        // cartouche (fixed on screen, moves with the preview)
+        const int m = 20;
+        const QRect zone(terre->width() / 4 + m, terre->height() / 4 + m,
+                         terre->width() / 2 - 2 * m, terre->height() / 2 - 2 * m);
+        int best = INT_MAX, bx = 0, by = 0;
+        for (int dy = -m; dy <= m; dy++)
+            for (int dx = -m; dx <= m; dx++) {
+                const int d = meanDiff(preview, full, dx, dy, zone);
+                if (d < best) { best = d; bx = dx; by = dy; }
+            }
+        o["previewGrabbed"] = wasPreview;
+        o["bestShiftX"] = bx;
+        o["bestShiftY"] = by;
+        o["diffAtBest"] = best / 100.0;
+        o["diffAtZero"] = meanDiff(preview, full, 0, 0, zone) / 100.0;
+        preview.save(outDir + "/pan_" + name + "_preview.png");
+        full.save(outDir + "/pan_" + name + "_full.png");
+        if (!wasPreview)
+            errors += name + ": preview not grabbed; ";
+        else if (bx != 0 || by != 0)
+            errors += QString("%1: full redraw %2,%3 px away from the preview; ")
+                      .arg(name).arg(bx).arg(by);
+        // jumps measured before the fixes: 6.8 (cartouche, rounding) to 22
+        // (wind arrows on a screen grid); a colour-map edge exactly between
+        // two pixel rows can still flip a row: about 2
+        else if (o["diffAtZero"].toDouble() > 3.0)
+            errors += QString("%1: full redraw differs from the preview (%2); ")
+                      .arg(name).arg(o["diffAtZero"].toDouble());
+        byView[v.name] = o;
+      }
+      r[p.first] = byView;
+    }
+    terre->setMouseLeftSelect(true);
+    terre->setMapQuality(userQuality);
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["panMatch"] = r;
 }
 
 //---------------------------------------------------------------------
