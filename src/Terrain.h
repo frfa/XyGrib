@@ -19,12 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef TERRAIN_H
 #define TERRAIN_H
 #include <memory>
+#include <thread>
 
 #include <QWidget>
 #include <QToolBar>
 #include <QBitmap>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QImage>
+#include <QTransform>
 #include <QPen>
 
 #include "GshhsReader.h"
@@ -44,6 +47,7 @@ class Terrain : public QWidget
 
 public:
     Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader> gshhsReader);
+    ~Terrain ();
 
 	void    setCurrentDate (time_t t);
 	time_t  getCurrentDate ();
@@ -58,9 +62,17 @@ public:
 
 	//--------------------------------------------------------
 	GriddedPlotter  *getGriddedPlotter ();
-	bool  isPreviewing () const { return previewActive; }	// shifted/scaled last map shown
+	// A map image drawn for an earlier view is shown moved/zoomed, a
+	// newer one is being drawn
+	bool  isPreviewing () const;
 	int   fullDrawCount () const { return nbFullDraws; }	// full map redraws so far
-	bool  isFullRedrawDue () const { return previewNeedsSnapshot; }	// during a drag
+	bool  isFullRedrawDue () const { return false; }	// redraws are not waited for
+	// Background map drawing: wait for the one running; wait until the map
+	// shown is the one for the current view; none while held (animation
+	// frames drawn with the same data and coastlines)
+	void  waitForRender ();
+	void  finishRendering ();
+	void  holdRendering (bool hold);
 	int   getMapQuality () const { return quality; }	// user's coastline detail level
 	//--------------------------------------------------------
 	
@@ -154,7 +166,6 @@ public slots :
 	
     void slotTimerResize();
     void slotTimerZoomWheel();
-    void slotTimerPreviewRedraw();
     void slotMustRedraw();
     
 signals:
@@ -185,26 +196,45 @@ private:
     QTimer      *timerResize;
     QTimer      *timerZoomWheel;
 
-    // Fast preview while panning or wheel-zooming: between full redraws,
-    // the last fully drawn map is shown shifted/scaled instead of redrawing
-    // everything on each mouse move. Full redraws go on during the gesture
-    // as often as the interface stays fluid, and right after the release.
-    QTimer      *timerPreviewRedraw;
-    bool        previewActive;
-    bool        previewNeedsSnapshot;  // full redraw in progress, then re-snapshot
-    QPixmap     previewPixmap;
-    QPointF     previewOffset;
-    double      previewScale;          // around the widget centre (proj->zoom)
-    bool        startPreview();
-    void        stopPreview();
-    void        movePOIs();
-    void        drawCartoucheOver (QPainter &pnt);
-    // Full redraws during a gesture, as often as the interface stays fluid
-    double        lastFullDrawMs;
-    QElapsedTimer lastFullDrawEnd;
+    // The map is drawn into an image (wider than the widget by a margin on
+    // each side), in a background thread while dragging or wheel-zooming.
+    // The widget only shows the last finished image, moved/zoomed to the
+    // current view: moves stay as fast as the screen, the drawing follows
+    // as fast as it can, and the margin fills the edges meanwhile.
+    // Other changes (data, date, layers, projection, size) are drawn at
+    // once in the interface thread, as before.
+    struct MapImage {
+        QImage     map;          // margin + view + margin
+        int        margin = 0;
+        QImage     cartouche;    // view size, transparent around the cartouche
+        QRect      cartoucheRect;
+        QTransform frame;        // viewTransform when drawing started
+        double     ms = 0;
+        bool       valid = false;
+    };
+    MapImage    shown;          // in the widget
+    MapImage    rendered;       // being drawn by renderThread
+    // Reference frame -> screen; follows the drags and zooms since then.
+    // An image drawn at frame F is shown with inverse(F) * viewTransform.
+    QTransform  viewTransform;
+    bool        viewDirty;      // moved since the last drawing started
+    std::thread renderThread;
+    bool        renderRunning;
+    quint64     renderGen;      // number of the drawing started last
+    int         renderHold;
+    bool        lastPaintRendered;
+    double      earthKey[5];    // view of drawer->imgEarth (render thread)
+    QTimer      *timerMarginRender;
+    int         renderMargin () const;
+    void        renderMap (Projection *rproj, int visW, int visH, bool earthValid,
+                           const QTransform &frame, MapImage *out);
+    void        startRender ();
+    void        adoptRender ();
+    void        viewMoved ();
+    void        commitView ();
+    void        movePOIs ();
+    double      lastFullDrawMs;
     int         nbFullDraws;
-    int         msUntilNextFullRedraw() const;
-    void        scheduleDragRedraw();
     QCursor		myCrossCursor;
     QCursor     enterCursor;
 

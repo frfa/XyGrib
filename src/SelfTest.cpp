@@ -49,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPushButton>
 #include <QWindow>
 
@@ -144,6 +145,7 @@ int SelfTest::run ()
     checkPan();
     checkPanMatch();
     checkGridSpacing();
+    checkZoomMatch();
     checkMeteotable();
     if (online)
         checkDownloads();
@@ -208,6 +210,8 @@ void SelfTest::evaluate ()
         fail("map drag: " + report.value("panMatch").toObject()["error"].toString());
     if (!report.value("gridSpacing").toObject()["ok"].toBool())
         fail("lon/lat grid: " + report.value("gridSpacing").toObject()["error"].toString());
+    if (!report.value("zoomMatch").toObject()["ok"].toBool())
+        fail("wheel zoom: " + report.value("zoomMatch").toObject()["error"].toString());
     if (!report.value("meteotable").toObject()["ok"].toBool())
         fail("meteotable empty or not exported");
     const QJsonObject dl = report.value("downloads").toObject();
@@ -400,12 +404,22 @@ void SelfTest::checkRender ()
 
 //---------------------------------------------------------------------
 // Drags the map with the mouse, as a user does (a move every 8 ms), and
-// times each frame. Between full redraws the last drawn map is shown
-// shifted (fast); full redraws go on during the drag and right after the
-// release. Checks that the map point grabbed stays under the cursor, that
-// the map was redrawn fully during the drag, and not left as a preview
-// after it. The timings are reported, not checked: they depend on the
-// machine.
+// times each frame. Each move shows the last drawn map shifted (fast); the
+// map is drawn again in the background meanwhile, for the view of the
+// moment, and after the release. Checks that the map point grabbed stays
+// under the cursor, that the map was redrawn fully during the drag, and
+// not left as a preview after it. The timings are reported, not checked:
+// they depend on the machine.
+// Waits as the application does between a user's moves: in the event
+// loop, idle (a loop calling processEvents() would keep a core busy, and
+// the map drawn in the background, at a lower priority, would wait).
+static void idleWait (int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
 void SelfTest::checkPan ()
 {
     QJsonObject r;
@@ -457,11 +471,8 @@ void SelfTest::checkPan ()
         total += ms;
         worst = qMax(worst, ms);
         previewed = previewed && terre->isPreviewing();
-        // the user's hand: next move 8 ms later, timers run meanwhile
-        QElapsedTimer wait;
-        wait.start();
-        while (wait.elapsed() < 8)
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+        // the user's hand: next move 8 ms later, events handled meanwhile
+        idleWait(8);
         if (terre->fullDrawCount() != lastCount) {
             lastCount = terre->fullDrawCount();
             sinceFull.restart();
@@ -476,6 +487,11 @@ void SelfTest::checkPan ()
     win->proj->screen2map(pos.x(), pos.y(), &lon1, &lat1);
     mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
     t.restart();
+    terre->repaint();
+    r["releaseFrameMs"] = t.nsecsElapsed() / 1e6;
+    // the drawing of the last view goes on in the background
+    t.restart();
+    terre->finishRendering();
     terre->repaint();
     r["releaseRedrawMs"] = t.nsecsElapsed() / 1e6;
     r["dragFrameMsAvg"] = total / moves;
@@ -577,10 +593,7 @@ void SelfTest::checkPanMatch ()
             pos += QPoint(5, 3);
             mouse(QEvent::MouseMove, pos, Qt::LeftButton);
             terre->repaint();
-            QElapsedTimer wait;
-            wait.start();
-            while (wait.elapsed() < 8)
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+            idleWait(8);
         }
         // One more move, shown as a preview: if that move made a full
         // redraw due (slow machines: the last one is long past), let it be
@@ -597,8 +610,12 @@ void SelfTest::checkPanMatch ()
                 wasPreview = terre->fullDrawCount() == before;
             }
         }
+        const int drawsAtPreview = terre->fullDrawCount();
         mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+        terre->finishRendering();	// drawn in the background
         const QImage full = terre->grab().toImage();
+        // a new image, drawn for the view after the last move
+        const bool redrawn = terre->fullDrawCount() > drawsAtPreview;
 
         // Inner zone, at most 240x240 px around the centre: away from the
         // preview's empty edges and the cartouche, with room for the shifts
@@ -617,6 +634,7 @@ void SelfTest::checkPanMatch ()
                     if (d < best) { best = d; bx = dx; by = dy; }
                 }
         o["previewGrabbed"] = wasPreview;
+        o["redrawnAfterPreview"] = redrawn;
         o["bestShiftX"] = bx;
         o["bestShiftY"] = by;
         o["diffAtBest"] = best / 100.0;
@@ -625,6 +643,8 @@ void SelfTest::checkPanMatch ()
         full.save(outDir + "/pan_" + name + "_full.png");
         if (!wasPreview)
             errors += name + ": preview not grabbed; ";
+        else if (!redrawn)
+            errors += name + ": map not redrawn after the preview; ";
         else if (bx != 0 || by != 0)
             errors += QString("%1: full redraw %2,%3 px away from the preview; ")
                       .arg(name).arg(bx).arg(by);
@@ -645,6 +665,73 @@ void SelfTest::checkPanMatch ()
     if (!errors.isEmpty())
         r["error"] = errors;
     report["panMatch"] = r;
+}
+
+//---------------------------------------------------------------------
+// Wheel zoom: the last image is shown scaled around the centre until the
+// new one is drawn. It must be where the new one puts the map (lines,
+// coasts); the scaled text and line widths differ, so the difference is
+// only reported, and the best shift must be (0,0).
+void SelfTest::checkZoomMatch ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    QString errors;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+    };
+    const int userQuality = terre->getMapQuality();
+    terre->setMapQuality(0);
+    terre->setCitiesNamesLevel(0);	// text is not scaled with the map
+    terre->setDrawIsobarsLabels(false);
+    terre->setDrawWindArrows(false);
+    for (const auto &p : projections) {
+        QJsonObject o;
+        p.second->trigger();
+        win->proj->setVisibleArea(-30, 35, 10, 58);
+        terre->setProjection(win->proj);
+        terre->repaint();
+        terre->finishRendering();
+        const QPoint c(terre->width() / 2, terre->height() / 2);
+        // one notch in: x1.24 around the centre
+        QWheelEvent e(QPointF(c), QPointF(terre->mapToGlobal(c)), QPoint(), QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        const int drawsBefore = terre->fullDrawCount();
+        QCoreApplication::sendEvent(terre, &e);
+        const QImage preview = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const bool wasPreview = terre->fullDrawCount() == drawsBefore && terre->isPreviewing();
+        terre->finishRendering();
+        const QImage full = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const int m = 6;
+        const int zw = qMin(240, terre->width() / 2 - 2 * m);
+        const int zh = qMin(240, terre->height() / 2 - 2 * m);
+        const QRect zone(c.x() - zw / 2, c.y() - zh / 2, zw, zh);
+        int best = INT_MAX, bx = 0, by = 0;
+        for (int dy = -m; dy <= m; dy++)
+            for (int dx = -m; dx <= m; dx++) {
+                const int d = meanDiff(preview, full, dx, dy, zone);
+                if (d < best) { best = d; bx = dx; by = dy; }
+            }
+        o["previewGrabbed"] = wasPreview;
+        o["bestShiftX"] = bx;
+        o["bestShiftY"] = by;
+        o["diffAtBest"] = best / 100.0;
+        preview.save(outDir + "/zoom_" + p.first + "_preview.png");
+        full.save(outDir + "/zoom_" + p.first + "_full.png");
+        if (!wasPreview)
+            errors += p.first + ": wheel zoom redrew at once instead of scaling the last map; ";
+        else if (bx != 0 || by != 0)
+            errors += QString("%1: redrawn map %2,%3 px away from the zoomed one; ")
+                      .arg(p.first).arg(bx).arg(by);
+        r[p.first] = o;
+    }
+    terre->setMapQuality(userQuality);
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["zoomMatch"] = r;
 }
 
 //---------------------------------------------------------------------

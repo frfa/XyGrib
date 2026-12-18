@@ -81,8 +81,9 @@ friend class Terrain;	// TODO (or not) getters setters
         void	initGraphicsParameters  ();
 					
 	private:
-		QPixmap     *imgEarth;   // images précalculées pour accélérer l'affichage
-		QPixmap     *imgAll;
+		// QImage, not QPixmap: the map is drawn in a background thread
+		QImage      *imgEarth;   // images précalculées pour accélérer l'affichage
+		QImage      *imgAll;
 		
 		std::shared_ptr<GshhsReader> gshhsReader;
 		
