@@ -620,9 +620,12 @@ void SelfTest::checkPanMatch ()
         // Inner zone, at most 240x240 px around the centre: away from the
         // preview's empty edges and the cartouche, with room for the shifts
         const int m = 20;
-        const int zw = qMin(240, terre->width() / 2 - 2 * m);
-        const int zh = qMin(240, terre->height() / 2 - 2 * m);
-        const QRect zone(terre->width() / 2 - zw / 2, terre->height() / 2 - zh / 2, zw, zh);
+        // in the image's pixels: device pixels (2 per widget pixel on a
+        // phone), the widget's would not be its centre
+        const int iw = full.width(), ih = full.height();
+        const int zw = qMin(240, iw / 2 - 2 * m);
+        const int zh = qMin(240, ih / 2 - 2 * m);
+        const QRect zone(iw / 2 - zw / 2, ih / 2 - zh / 2, zw, zh);
         const QImage pv = preview.convertToFormat(QImage::Format_RGB32);
         const QImage fu = full.convertToFormat(QImage::Format_RGB32);
         // Lined up is the expected case: search the shift only otherwise
@@ -704,24 +707,31 @@ void SelfTest::checkZoomMatch ()
         terre->finishRendering();
         const QImage full = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
         const int m = 6;
-        const int zw = qMin(240, terre->width() / 2 - 2 * m);
-        const int zh = qMin(240, terre->height() / 2 - 2 * m);
-        const QRect zone(c.x() - zw / 2, c.y() - zh / 2, zw, zh);
+        // the zoom's centre, in the image's (device) pixels
+        const int iw = full.width(), ih = full.height();
+        const int zw = qMin(240, iw / 2 - 2 * m);
+        const int zh = qMin(240, ih / 2 - 2 * m);
+        const QRect zone(iw / 2 - zw / 2, ih / 2 - zh / 2, zw, zh);
         int best = INT_MAX, bx = 0, by = 0;
         for (int dy = -m; dy <= m; dy++)
             for (int dx = -m; dx <= m; dx++) {
                 const int d = meanDiff(preview, full, dx, dy, zone);
                 if (d < best) { best = d; bx = dx; by = dy; }
             }
+        // The map image has the widget's pixels; on a screen with 2 device
+        // pixels per widget pixel, the scaled preview can only be placed to
+        // half a map pixel: 1 device pixel
+        const int tolerance = int(terre->devicePixelRatioF() / 2);
         o["previewGrabbed"] = wasPreview;
         o["bestShiftX"] = bx;
         o["bestShiftY"] = by;
+        o["toleranceDevicePx"] = tolerance;
         o["diffAtBest"] = best / 100.0;
         preview.save(outDir + "/zoom_" + p.first + "_preview.png");
         full.save(outDir + "/zoom_" + p.first + "_full.png");
         if (!wasPreview)
             errors += p.first + ": wheel zoom redrew at once instead of scaling the last map; ";
-        else if (bx != 0 || by != 0)
+        else if (qAbs(bx) > tolerance || qAbs(by) > tolerance)
             errors += QString("%1: redrawn map %2,%3 px away from the zoomed one; ")
                       .arg(p.first).arg(bx).arg(by);
         r[p.first] = o;
