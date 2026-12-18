@@ -17,6 +17,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
 #include "SelfTest.h"
+#include <QSet>
+#include "LonLatGrid.h"
 #include <climits>
 
 #include <QApplication>
@@ -141,6 +143,7 @@ int SelfTest::run ()
     checkRender();
     checkPan();
     checkPanMatch();
+    checkGridSpacing();
     checkMeteotable();
     if (online)
         checkDownloads();
@@ -203,6 +206,8 @@ void SelfTest::evaluate ()
         fail("map drag: " + report.value("pan").toObject()["error"].toString());
     if (!report.value("panMatch").toObject()["ok"].toBool())
         fail("map drag: " + report.value("panMatch").toObject()["error"].toString());
+    if (!report.value("gridSpacing").toObject()["ok"].toBool())
+        fail("lon/lat grid: " + report.value("gridSpacing").toObject()["error"].toString());
     if (!report.value("meteotable").toObject()["ok"].toBool())
         fail("meteotable empty or not exported");
     const QJsonObject dl = report.value("downloads").toObject();
@@ -629,6 +634,52 @@ void SelfTest::checkPanMatch ()
     if (!errors.isEmpty())
         r["error"] = errors;
     report["panMatch"] = r;
+}
+
+//---------------------------------------------------------------------
+// The lon/lat grid's spacing must depend on the zoom only: dragging the
+// map must not change it (it did when an edge crossed a whole degree, and
+// with the latitude on Mercator/Miller). For each projection, several
+// zooms, many positions reached with exact pixel shifts.
+void SelfTest::checkGridSpacing ()
+{
+    QJsonObject r;
+    QString errors;
+    const QList<QPair<QString, QAction*>> projections = {
+        {"zygrib", win->menuBar->acMap_PROJ_ZYGRIB},
+        {"mercator", win->menuBar->acMap_PROJ_MERCATOR},
+        {"miller", win->menuBar->acMap_PROJ_MILLER},
+        {"centralCyl", win->menuBar->acMap_PROJ_CENTRAL_CYL},
+        {"equCyl", win->menuBar->acMap_PROJ_EQU_CYL},
+    };
+    const double areas[][4] = { {-5, 42, 15, 55}, {-45, 25, -5, 55}, {-30, 40, -28, 41.5},
+                                {-60, 0, 40, 70} };
+    LonLatGrid grid;
+    for (const auto &p : projections) {
+        p.second->trigger();
+        QJsonArray found;
+        for (const auto &a : areas) {
+            win->proj->setVisibleArea(a[0], a[1], a[2], a[3]);
+            QSet<double> spacings;
+            for (int k = 0; k < 400; k++) {	// a long diagonal drag, both ways
+                win->proj->translateScreen(k < 200 ? 7 : -9, k < 200 ? 5 : -6);
+                spacings.insert(grid.spacing(win->proj));
+            }
+            QJsonArray s;
+            for (double v : spacings)
+                s.append(v);
+            found.append(s);
+            if (spacings.size() != 1)
+                errors += QString("%1 (area %2,%3): %4 different spacings while dragging; ")
+                          .arg(p.first).arg(a[0]).arg(a[1]).arg(spacings.size());
+        }
+        r[p.first] = found;
+    }
+    win->menuBar->acMap_PROJ_ZYGRIB->trigger();
+    r["ok"] = errors.isEmpty();
+    if (!errors.isEmpty())
+        r["error"] = errors;
+    report["gridSpacing"] = r;
 }
 
 //---------------------------------------------------------------------

@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define LONLATGRID_H
 
 
+#include <QPainter>
 #include "Projection.h"
 
 
@@ -31,6 +32,7 @@ public:
 	~LonLatGrid()  {};
 
 	void drawLonLatGrid (QPainter &pnt, Projection *proj);
+	double spacing (Projection *proj);	// degrees between grid lines
 private:
 	void drawLongitude (QPainter &pnt, Projection *proj);
 	void drawLatitude (QPainter &pnt, Projection *proj);

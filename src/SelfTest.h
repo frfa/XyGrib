@@ -77,6 +77,7 @@ class SelfTest
         void checkRender ();
         void checkPan ();
         void checkPanMatch ();
+        void checkGridSpacing ();
         void checkMeteotable ();
         void checkDownloads ();
         QJsonObject download (const QString &model, float resolution);
