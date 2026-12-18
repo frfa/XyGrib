@@ -226,7 +226,9 @@ Projection_ZYGRIB::Projection_ZYGRIB (const Projection_ZYGRIB &model)
 	: Projection(model)
 {
     dscale = 1.2;
-    setMapPointInScreen(CX, CY, W/2, H/2);
+    // the centre as it is: setMapPointInScreen() searched it again, to
+    // 1e-4 degree only, and a copy (map drawn in the background) put the
+    // map up to a pixel away from the original's
     Projection_ZYGRIB::setScale(scale);
 }
 //-------------------------------------------------------------------------------
@@ -236,8 +238,8 @@ void Projection_ZYGRIB::map2screen (double x, double y, int *i, int *j) const
 	// floor(v+0.5), not (int)(v+0.5): the cast rounds negative values
 	// towards zero, so points left of or above the centre were placed 1 px
 	// off, and the map did not move as a whole when dragged.
-	*i =  W/2 + (int) floor (scale * (x-CX) + 0.5);
-	*j =  H/2 - (int) floor (scaley * (y-CY) + 0.5);
+	*i =  W/2 + (int) floor (scale * (x-CX) + ROUND_HALF);
+	*j =  H/2 - (int) floor (scaley * (y-CY) + ROUND_HALF);
 //printf("Projection_ZYGRIB::map2screen: x= %g   %d\n", x, *i);
 }
 

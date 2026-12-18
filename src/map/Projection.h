@@ -28,6 +28,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "proj.h"
 #endif
 
+// Screen pixel of a map point: floor(v + ROUND_HALF). Slightly more than
+// 0.5: a point exactly between two pixels (grid lines 110.5 px apart, say)
+// always goes to the same one; at exactly 0.5 the rounding noise of the
+// centre moved by drags picked one or the other, so they jumped by 1 px
+// from one redraw to the next.
+#define ROUND_HALF (0.5 + 1e-6)
+
 class Projection : public QObject
 {
 Q_OBJECT
