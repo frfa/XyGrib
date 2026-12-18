@@ -257,6 +257,10 @@ class GriddedPlotter :
         void    drawCurrentArrow (QPainter &pnt, int i, int j, double vx, double vy);
 
 		//-----------------------------------------------------------------
+		template <class ValueAt>
+		void  fillColorMap (QPainter &pnt, const Projection *proj, bool smooth,
+				QRgb (DataColors::*function_getColor) (double v, bool smooth),
+				ValueAt valueAt);
 		void  drawColorMapGeneric_1D (
 				QPainter &pnt, const Projection *proj, bool smooth,
 				DataCode dtc,

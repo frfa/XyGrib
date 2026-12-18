@@ -149,9 +149,13 @@ class Projection_libproj : public Projection
 
 	private :
 #ifdef ACCEPT_USE_OF_DEPRECATED_PROJ_API_H
-		projPJ libProj;
+		projPJ libProj = nullptr;
 #else
-		PJ * libProj;
+		// Own PROJ context: a projection (or its clone) can be used in
+		// another thread (map drawn in the background, colour map drawn by
+		// several threads); PROJ objects of one context must not be.
+		PJ_CONTEXT *libCtx = nullptr;
+		PJ * libProj = nullptr;
 #endif
 		int  currentProj;
 };

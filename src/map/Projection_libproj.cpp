@@ -97,7 +97,11 @@ void Projection_libproj::setProjection(int code)
 	if (!libProj)
 		printf("proj error: %s\n", pj_strerrno(pj_errno));
 #else
-    libProj = proj_create_argv(PJ_DEFAULT_CTX, nbpar, (char **)params);
+    if (libProj != nullptr)
+		proj_destroy(libProj);
+    if (libCtx == nullptr)
+		libCtx = proj_context_create();
+    libProj = proj_create_argv(libCtx, nbpar, (char **)params);
 	if (!libProj)
 		printf("proj error: %s\n", proj_errno_string(proj_errno(libProj)));
 #endif
@@ -117,6 +121,10 @@ Projection_libproj::~Projection_libproj()
 		proj_destroy(libProj);
 #endif
 	}
+#ifndef ACCEPT_USE_OF_DEPRECATED_PROJ_API_H
+    if (libCtx != nullptr)
+		proj_context_destroy(libCtx);
+#endif
 }
 
 //-------------------------------------------------------------------------------

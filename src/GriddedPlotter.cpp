@@ -17,6 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ***********************************************************************/
 
 #include "GriddedPlotter.h"
+#include <memory>
+#include <thread>
+#include <vector>
 #include "DataQString.h"
 
 /* Longueur de fleche courant */
@@ -401,6 +404,66 @@ void GriddedPlotter::draw_CoveredZone
 // draw colored map
 
 //--------------------------------------------------------------------------
+// Colour map: one colour per 2x2 pixel block. valueAt(lon,lat,&v) gives the
+// value of the block (false: no colour). The columns are shared between
+// threads, each with its own copy of the projection (PROJ objects are not
+// for several threads at once): the colour map is most of a redraw. The
+// blocks are tied to the map (to 0E 0N), not to the screen's corner, so
+// they do not move by 1 px between redraws when the map is dragged.
+template <class ValueAt>
+void GriddedPlotter::fillColorMap (QPainter &pnt, const Projection *proj, bool smooth,
+		QRgb (DataColors::*function_getColor) (double v, bool smooth),
+		ValueAt valueAt)
+{
+    const int W = proj->getW();
+    const int H = proj->getH();
+    if (W <= 0 || H <= 0)
+        return;
+    QImage image (W, H, QImage::Format_ARGB32);
+    image.fill (qRgba(0,0,0,0));
+    uchar *bits = image.bits();		// detached once, before the threads
+    const qsizetype bpl = image.bytesPerLine();
+
+    int ia, ja;
+    proj->map2screen (0.0, 0.0, &ia, &ja);
+    const int i0 = (ia & 1) ? -1 : 0;	// first block, partly off-screen if -1
+    const int j0 = (ja & 1) ? -1 : 0;
+
+    auto work = [&](const Projection *pr, int iBegin, int iEnd) {
+        double lon, lat, v;
+        for (int i = iBegin; i < iEnd; i += 2) {
+            for (int j = j0; j < H; j += 2) {
+                pr->screen2map (i, j, &lon, &lat);
+                if (! valueAt (lon, lat, &v))
+                    continue;
+                const QRgb rgb = (this->*function_getColor) (v, smooth);
+                for (int y = qMax(j, 0); y <= j+1 && y < H; y++) {
+                    QRgb *line = reinterpret_cast<QRgb*>(bits + y*bpl);
+                    for (int x = qMax(i, 0); x <= i+1 && x < W; x++)
+                        line[x] = rgb;
+                }
+            }
+        }
+    };
+    // columns in chunks of whole blocks
+    const int nbBlocks = (W - i0 + 1) / 2;
+    int nbThreads = int (std::thread::hardware_concurrency());
+    nbThreads = qBound (1, nbThreads, 8);
+    nbThreads = qMin (nbThreads, qMax(1, nbBlocks / 32));
+    std::vector<std::unique_ptr<Projection>> clones;
+    std::vector<std::thread> threads;
+    auto chunkStart = [&](int k) { return i0 + 2 * (nbBlocks * k / nbThreads); };
+    for (int k = 1; k < nbThreads; k++) {
+        clones.emplace_back (const_cast<Projection*>(proj)->clone());
+        threads.emplace_back (work, clones.back().get(), chunkStart(k), chunkStart(k+1));
+    }
+    work (proj, chunkStart(0), chunkStart(1));
+    for (auto &t : threads)
+        t.join();
+	pnt.drawImage (0, 0, image);
+}
+
+//--------------------------------------------------------------------------
 // Carte de couleurs générique en dimension 1
 //--------------------------------------------------------------------------
 void  GriddedPlotter::drawColorMapGeneric_1D (
@@ -414,35 +477,15 @@ void  GriddedPlotter::drawColorMapGeneric_1D (
 	GriddedRecord *rec = getReader()->getRecord (dtc, currentDate);
     if (rec == nullptr)
         return;
-    int i, j;
-    double lon, lat, v;
-    int W = proj->getW();
-    int H = proj->getH();
-    QRgb   rgb;
-    QImage *image = new QImage(W,H,QImage::Format_ARGB32);
-    image->fill( qRgba(0,0,0,0));
-    for (i=0; i<W-1; i+=2) {
-        for (j=0; j<H-1; j+=2)
-        {
-            proj->screen2map(i,j, &lon, &lat);
+    fillColorMap (pnt, proj, smooth, function_getColor,
+        [&](double lon, double lat, double *v) {
             if (! rec->isXInMap(lon))
                 lon += 360.0;    // tour complet ?
-            if (rec->isPointInMap(lon, lat))
-            {
-                v = rec->getInterpolatedValue (lon, lat, mustInterpolateValues);
-                if (GribDataIsDef(v))
-                {
-                    rgb = (this->*function_getColor) (v, smooth);
-                    image->setPixel(i,  j, rgb);
-                    image->setPixel(i+1,j, rgb);
-                    image->setPixel(i,  j+1, rgb);
-                    image->setPixel(i+1,j+1, rgb);
-                }
-            }
-        }
-    }
-	pnt.drawImage(0,0,*image);
-    delete image;
+            if (! rec->isPointInMap(lon, lat))
+                return false;
+            *v = rec->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            return GribDataIsDef(*v);
+        });
 }
 //--------------------------------------------------------------------------
 // Carte de couleurs générique en dimension 2
@@ -459,39 +502,19 @@ void  GriddedPlotter::drawColorMapGeneric_2D (
 	GriddedRecord *recY = getReader()->getRecord (dtcY, currentDate);
     if (recX == nullptr || recY == nullptr)
         return;
-    int i, j;
-    double lon, lat, vx, vy, v;
-    int W = proj->getW();
-    int H = proj->getH();
-    QRgb   rgb;
-    QImage *image = new QImage(W,H,QImage::Format_ARGB32);
-    image->fill( qRgba(0,0,0,0));
-    for (i=0; i<W-1; i+=2) {
-        for (j=0; j<H-1; j+=2)
-        {
-            proj->screen2map(i,j, &lon, &lat);
-            
+    fillColorMap (pnt, proj, smooth, function_getColor,
+        [&](double lon, double lat, double *v) {
             if (! recX->isXInMap(lon))
                 lon += 360.0;    // tour complet ?
-            if (recX->isPointInMap(lon, lat))
-            {
-                vx = recX->getInterpolatedValue (lon, lat, mustInterpolateValues);
-                vy = recY->getInterpolatedValue (lon, lat, mustInterpolateValues);
-				
-                if (GribDataIsDef(vx) && GribDataIsDef(vy))
-                {
-                    v = sqrt(vx*vx+vy*vy);
-                    rgb = (this->*function_getColor) (v, smooth);
-                    image->setPixel(i,  j, rgb);
-                    image->setPixel(i+1,j, rgb);
-                    image->setPixel(i,  j+1, rgb);
-                    image->setPixel(i+1,j+1, rgb);
-                }
-            }
-        }
-    }
-	pnt.drawImage(0,0,*image);
-    delete image;
+            if (! recX->isPointInMap(lon, lat))
+                return false;
+            const double vx = recX->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            const double vy = recY->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            if (! (GribDataIsDef(vx) && GribDataIsDef(vy)))
+                return false;
+            *v = sqrt(vx*vx+vy*vy);
+            return true;
+        });
 }
 
 //--------------------------------------------------------------------------
@@ -512,40 +535,20 @@ void  GriddedPlotter::drawColorMapGeneric_Abs_Delta_2D (
     if (rec2 == nullptr )
         return;
 
-    int i, j;
-    double lon, lat;
-    int W = proj->getW();
-    int H = proj->getH();
-    QRgb   rgb;
-    QImage *image = new QImage(W,H,QImage::Format_ARGB32);
-    image->fill( qRgba(0,0,0,0));
-    for (i=0; i<W-1; i+=2) {
-        for (j=0; j<H-1; j+=2)
-        {
-            proj->screen2map(i,j, &lon, &lat);
-
+    fillColorMap (pnt, proj, smooth, function_getColor,
+        [&](double lon, double lat, double *v) {
             if (! recX->isXInMap(lon))
                 lon += 360.0;    // tour complet ?
-            if (recX->isPointInMap(lon, lat))
-            {
-                double vx = recX->getInterpolatedValue (lon, lat, mustInterpolateValues);
-                double vy = recY->getInterpolatedValue (lon, lat, mustInterpolateValues);
-                double v2 = rec2->getInterpolatedValue (lon, lat, mustInterpolateValues);
-
-                if (GribDataIsDef(vx) && GribDataIsDef(vy) && GribDataIsDef(v2))
-                {
-                    double v = fabs(sqrt(vx*vx+vy*vy) -v2);
-                    rgb = (this->*function_getColor) (v, smooth);
-                    image->setPixel(i,  j, rgb);
-                    image->setPixel(i+1,j, rgb);
-                    image->setPixel(i,  j+1, rgb);
-                    image->setPixel(i+1,j+1, rgb);
-                }
-            }
-        }
-    }
-	pnt.drawImage(0,0,*image);
-    delete image;
+            if (! recX->isPointInMap(lon, lat))
+                return false;
+            const double vx = recX->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            const double vy = recY->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            const double v2 = rec2->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            if (! (GribDataIsDef(vx) && GribDataIsDef(vy) && GribDataIsDef(v2)))
+                return false;
+            *v = fabs(sqrt(vx*vx+vy*vy) -v2);
+            return true;
+        });
 }
 //--------------------------------------------------------------------------
 // Carte de couleurs générique de la différence entre 2 champs
@@ -561,39 +564,19 @@ void  GriddedPlotter::drawColorMapGeneric_Abs_Delta_Data (
 	GriddedRecord *rec2 = getReader()->getRecord (dtc2, currentDate);
     if (rec1 == nullptr || rec2 == nullptr )
         return;
-    int i, j;
-    double lon, lat;
-    int W = proj->getW();
-    int H = proj->getH();
-    QRgb   rgb;
-    QImage *image = new QImage(W,H,QImage::Format_ARGB32);
-    image->fill( qRgba(0,0,0,0));
-    for (i=0; i<W-1; i+=2) {
-        for (j=0; j<H-1; j+=2)
-        {
-            proj->screen2map(i,j, &lon, &lat);
-            
+    fillColorMap (pnt, proj, smooth, function_getColor,
+        [&](double lon, double lat, double *v) {
             if (! rec1->isXInMap(lon))
                 lon += 360.0;    // tour complet ?
-            if (rec1->isPointInMap(lon, lat))
-            {
-                double vx = rec1->getInterpolatedValue (lon, lat, mustInterpolateValues);
-                double vy = rec2->getInterpolatedValue (lon, lat, mustInterpolateValues);
-
-                if (GribDataIsDef(vx) && GribDataIsDef(vy))
-                {
-                    double v = fabs(vx-vy);
-                    rgb = (this->*function_getColor) (v, smooth);
-                    image->setPixel(i,  j, rgb);
-                    image->setPixel(i+1,j, rgb);
-                    image->setPixel(i,  j+1, rgb);
-                    image->setPixel(i+1,j+1, rgb);
-                }
-            }
-        }
-    }
-	pnt.drawImage(0,0,*image);
-    delete image;
+            if (! rec1->isPointInMap(lon, lat))
+                return false;
+            const double vx = rec1->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            const double vy = rec2->getInterpolatedValue (lon, lat, mustInterpolateValues);
+            if (! (GribDataIsDef(vx) && GribDataIsDef(vy)))
+                return false;
+            *v = fabs(vx-vy);
+            return true;
+        });
 }
 
 
