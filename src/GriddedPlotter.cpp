@@ -605,7 +605,7 @@ void GriddedPlotter::draw_listIsolines_labels (
     {
         nbseg += listIsoline->getNbSegments();
     }
-    int nbpix = proj->getW()*proj->getH();
+    int nbpix = labelViewPixels > 0 ? labelViewPixels : proj->getW()*proj->getH();
 	if (nbpix == 0)
 		return;
 	if (density <= 0) {

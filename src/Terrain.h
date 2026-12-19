@@ -66,6 +66,12 @@ public:
 	// newer one is being drawn
 	bool  isPreviewing () const;
 	int   fullDrawCount () const { return nbFullDraws; }	// full map redraws so far
+	double lastDrawMs () const { return lastFullDrawMs; }	// time of the last one
+	// paints that had to fill part of the view with the sea colour (the
+	// image did not reach that far yet), and the largest part filled
+	int   uncoveredPaintCount () const { return nbUncoveredPaints; }
+	double uncoveredMaxFraction () const { return uncoveredMax; }
+	void  resetUncovered () { nbUncoveredPaints = 0; uncoveredMax = 0; }
 	bool  isFullRedrawDue () const { return false; }	// redraws are not waited for
 	// Background map drawing: wait for the one running; wait until the map
 	// shown is the one for the current view; none while held (animation
@@ -205,7 +211,7 @@ private:
     // once in the interface thread, as before.
     struct MapImage {
         QImage     map;          // margin + view + margin
-        int        margin = 0;
+        QPoint     margin;       // left and top margins (the view's place)
         QImage     cartouche;    // view size, transparent around the cartouche
         QRect      cartoucheRect;
         QTransform frame;        // viewTransform when drawing started
@@ -226,7 +232,9 @@ private:
     double      earthKey[5];    // view of drawer->imgEarth (render thread)
     QTimer      *timerMarginRender;
     int         renderMargin () const;
-    void        renderMap (Projection *rproj, int visW, int visH, bool earthValid,
+    QPoint      dragAhead () const;
+    void        renderMap (Projection *rproj, Projection *vproj,
+                           QPoint margin, bool earthValid,
                            const QTransform &frame, MapImage *out);
     void        startRender ();
     void        adoptRender ();
@@ -235,6 +243,12 @@ private:
     void        movePOIs ();
     double      lastFullDrawMs;
     int         nbFullDraws;
+    int         nbUncoveredPaints;
+    double      uncoveredMax;
+    // drag speed (px/ms, smoothed), to draw ahead of the drag
+    QElapsedTimer dragClock;
+    qint64      lastDragMs;
+    double      dragVX, dragVY;
     QCursor		myCrossCursor;
     QCursor     enterCursor;
 
