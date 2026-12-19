@@ -72,7 +72,7 @@ Terrain::Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader
     timerMarginRender = new QTimer(this);
     timerMarginRender->setSingleShot(true);
     connect(timerMarginRender, &QTimer::timeout, this, [this]() {
-        if (shown.valid && shown.margin == 0 && !mustRedraw) {
+        if (shown.valid && shown.margin.isNull() && !mustRedraw) {
             viewDirty = true;
             startRender();
         }
@@ -86,6 +86,11 @@ Terrain::Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader
         k = 0;
     lastFullDrawMs = 30;
     nbFullDraws = 0;
+    nbUncoveredPaints = 0;
+    uncoveredMax = 0;
+    dragClock.start();
+    lastDragMs = 0;
+    dragVX = dragVY = 0;
     
 	//---------------------------------------------------
 	drawer = new MapDrawer(gshhsReader);
@@ -249,10 +254,27 @@ int Terrain::renderMargin() const
     return qBound(32, qMin(width(), height()) / 6, 256) & ~1;
 }
 //---------------------------------------------------------
-// Draws the map for rproj (view size + margins) into out. Runs in the
+// Extra margin on the side a drag is uncovering: how far the drag goes at
+// its current speed while the next image is drawn and then shown (until
+// the one after it is ready), about two drawing times. Even, so that the
+// image's centre stays on a whole pixel. Zero when not dragging.
+QPoint Terrain::dragAhead() const
+{
+    if (!isDraggingMapEnCours || dragClock.elapsed() - lastDragMs > 100)
+        return QPoint();
+    const double ms = 2 * lastFullDrawMs + 16;
+    const int maxX = width() / 2, maxY = height() / 2;
+    const int ax = qBound(-maxX, int(std::lround(dragVX * ms)), maxX) & ~1;
+    const int ay = qBound(-maxY, int(std::lround(dragVY * ms)), maxY) & ~1;
+    return QPoint(ax, ay);
+}
+//---------------------------------------------------------
+// Draws the map for rproj (the view vproj, with margins around it; the
+// view's top left corner is at margin in the image) into out. Runs in the
 // render thread, or in the interface thread when none is running: the
 // drawer, the plotter and the coastlines are used by one at a time.
-void Terrain::renderMap (Projection *rproj, int visW, int visH, bool earthValid,
+void Terrain::renderMap (Projection *rproj, Projection *vproj,
+                         QPoint margin, bool earthValid,
                          const QTransform &frame, MapImage *out)
 {
     QElapsedTimer t;
@@ -265,7 +287,7 @@ void Terrain::renderMap (Projection *rproj, int visW, int visH, bool earthValid,
     std::copy(key, key + 5, earthKey);
 
     out->map = QImage(rproj->getW(), rproj->getH(), QImage::Format_RGB32);
-    out->margin = (rproj->getW() - visW) / 2;
+    out->margin = margin;
     out->frame = frame;
     out->cartouche = QImage();
     out->cartoucheRect = QRect();
@@ -273,21 +295,24 @@ void Terrain::renderMap (Projection *rproj, int visW, int visH, bool earthValid,
     {
         QPainter pnt (&out->map);
         // the plotter is not set while a file is being loaded: draw only the map
-        if (grib)
+        if (grib) {
+            // labels spaced for the view, whatever the margins
+            griddedPlot->setLabelViewPixels (vproj->getW() * vproj->getH());
             drawer->draw_GSHHS_and_GriddedData (pnt, true, earthValid, rproj, griddedPlot, false);
+            griddedPlot->setLabelViewPixels (0);
+        }
         else
             drawer->draw_GSHHS (pnt, true, earthValid, rproj);
     }
     // The cartouche (date, data, layers) has its own image of the view's
     // size: it stays in its corner while the map image is moved.
     if (grib && drawCartouche && griddedPlot->isReaderOk()) {
-        std::unique_ptr<Projection> vproj (rproj->clone());
-        vproj->setScreenSize (visW, visH);
+        const int visW = vproj->getW(), visH = vproj->getH();
         QImage img (visW, visH, QImage::Format_ARGB32_Premultiplied);
         img.fill (Qt::transparent);
         {
             QPainter pnt (&img);
-            drawer->draw_Cartouche_Gridded (pnt, vproj.get(), griddedPlot);
+            drawer->draw_Cartouche_Gridded (pnt, vproj, griddedPlot);
         }
         // only the part drawn is copied to the screen
         int x0 = visW, y0 = visH, x1 = -1, y1 = -1;
@@ -333,18 +358,26 @@ void Terrain::startRender()
     }
     const int M = renderMargin();
     const int W = width(), H = height();
+    // wider on the side a drag is uncovering
+    const QPoint ahead = dragAhead();
+    const QPoint margin (M + qMax(ahead.x(), 0), M + qMax(ahead.y(), 0));
+    const int extraW = 2*M + qAbs(ahead.x()), extraH = 2*M + qAbs(ahead.y());
+    Projection *vproj = proj->clone();
     Projection *rproj = proj->clone();
-    rproj->setScreenSize (W + 2*M, H + 2*M);	// same centre
+    rproj->setScreenSize (W + extraW, H + extraH);	// same centre
+    // the view's centre where the view goes in the image (whole pixels)
+    rproj->translateScreen (ahead.x() / 2, ahead.y() / 2);
     const bool earthValid = isEarthMapValid;
     isEarthMapValid = true;
     viewDirty = false;
     const QTransform frame = viewTransform;
     renderRunning = true;
     const quint64 gen = ++renderGen;
-    renderThread = std::thread([this, rproj, W, H, earthValid, frame, gen]() {
+    renderThread = std::thread([this, rproj, vproj, margin, earthValid, frame, gen]() {
         lowerThreadPriority();
-        renderMap (rproj, W, H, earthValid, frame, &rendered);
+        renderMap (rproj, vproj, margin, earthValid, frame, &rendered);
         delete rproj;
+        delete vproj;
         // back in the interface thread: show it, draw the next view
         QMetaObject::invokeMethod (this, [this, gen]() {
             if (gen == renderGen)	// not a newer drawing started since
@@ -1242,6 +1275,8 @@ void Terrain::mousePressEvent (QMouseEvent * e) {
 		globalY0 = e->globalY();
         lastMouseX = e->x();
         lastMouseY = e->y();
+        lastDragMs = dragClock.elapsed();
+        dragVX = dragVY = 0;
         update();
     }
 }
@@ -1301,6 +1336,13 @@ void Terrain::mouseMoveEvent (QMouseEvent * e)
 		// centre to 1e-4 deg only: 1 px wobbles when zoomed in).
 		const int dx = e->x() - lastMouseX, dy = e->y() - lastMouseY;
 		proj->translateScreen (dx, dy);
+		// drag speed, smoothed over ~50 ms
+		const qint64 now = dragClock.elapsed();
+		const double dt = qMax<qint64>(now - lastDragMs, 1);
+		const double keep = std::exp(-dt / 50.0);
+		dragVX = keep * dragVX + (1 - keep) * dx / dt;
+		dragVY = keep * dragVY + (1 - keep) * dy / dt;
+		lastDragMs = now;
 		// The last map image is shown shifted; the current view is drawn
 		// in the background meanwhile.
 		if (shown.valid && !mustRedraw) {
@@ -1400,7 +1442,7 @@ void Terrain::paintEvent(QPaintEvent *)
         viewDirty = false;
         viewTransform = QTransform();
         MapImage img;
-        renderMap (rproj.get(), width(), height(), earthValid, viewTransform, &img);
+        renderMap (rproj.get(), rproj.get(), QPoint(), earthValid, viewTransform, &img);
         shown = img;
         nbFullDraws ++;
         lastFullDrawMs = shown.ms;
@@ -1411,13 +1453,20 @@ void Terrain::paintEvent(QPaintEvent *)
     }
     // The last image, moved and zoomed to the current view
     if (shown.valid) {
-        QTransform t = QTransform::fromTranslate(-shown.margin, -shown.margin)
+        QTransform t = QTransform::fromTranslate(-shown.margin.x(), -shown.margin.y())
                      * shown.frame.inverted() * viewTransform;
         if (t.type() <= QTransform::TxTranslate)	// exact pixels
             t = QTransform::fromTranslate(qRound(t.dx()), qRound(t.dy()));
         const QRectF covered = t.mapRect(QRectF(shown.map.rect()));
-        if (!covered.contains(QRectF(rect())))
+        if (!covered.contains(QRectF(rect()))) {
             pnt.fillRect(rect(), drawer->seaColor);
+            const QRectF in = covered.intersected(QRectF(rect()));
+            const double area = double(width()) * height();
+            nbUncoveredPaints ++;
+            if (area > 0)
+                uncoveredMax = qMax(uncoveredMax,
+                                    1.0 - in.width() * in.height() / area);
+        }
         pnt.setTransform(t);
         if (t.type() > QTransform::TxTranslate)
             pnt.setRenderHint(QPainter::SmoothPixmapTransform, true);

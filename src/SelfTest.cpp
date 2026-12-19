@@ -143,6 +143,7 @@ int SelfTest::run ()
     checkGrib();
     checkRender();
     checkPan();
+    checkFastDrag();
     checkPanMatch();
     checkGridSpacing();
     checkZoomMatch();
@@ -517,6 +518,64 @@ void SelfTest::checkPan ()
         return fail(QString("grabbed point drifted %1 px from the cursor").arg(drift));
     r["ok"] = true;
     report["pan"] = r;
+}
+
+//---------------------------------------------------------------------
+// A fast drag (about 2.5 px/ms, a quick flick of the hand) may outrun the
+// background drawing: the edge it uncovers is then filled with the sea
+// colour until the next image is ready. The image is drawn wider on that
+// side, as far as the drag goes meanwhile. Measured only (it depends on
+// the machine's speed): how many paints showed a filled part, and the
+// largest part filled.
+void SelfTest::checkFastDrag ()
+{
+    QJsonObject r;
+    Terrain *terre = win->terre;
+    if (!terre->isVisible()) {
+        r["ok"] = false;
+        r["error"] = "map widget not visible";
+        report["fastDrag"] = r;
+        return;
+    }
+    terre->setMouseLeftSelect(false);
+    terre->setProjection(win->proj);
+    terre->repaint();
+    // as when the user starts a drag: the image with its margin is drawn
+    // a moment after the view is shown
+    idleWait(400);
+    terre->finishRendering();
+    terre->repaint();
+    auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(terre, &e);
+    };
+    QPoint pos (terre->width() / 8, terre->height() / 2);
+    mouse(QEvent::MouseButtonPress, pos, Qt::LeftButton);
+    terre->repaint();
+    terre->resetUncovered();
+    const int moves = 40;
+    const QPoint step (20, 2);
+    QElapsedTimer drag;
+    drag.start();
+    for (int i = 0; i < moves; i++) {
+        pos += step;
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+        terre->repaint();
+        idleWait(8);
+    }
+    r["dragMs"] = double(drag.elapsed());
+    r["dragPx"] = moves * step.x();
+    r["paints"] = moves;
+    r["uncoveredPaints"] = terre->uncoveredPaintCount();
+    r["uncoveredMaxPercent"] = qRound(terre->uncoveredMaxFraction() * 1000) / 10.0;
+    r["lastDrawMs"] = terre->lastDrawMs();
+    mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+    terre->finishRendering();
+    terre->repaint();
+    terre->setMouseLeftSelect(true);
+    r["ok"] = true;
+    report["fastDrag"] = r;
 }
 
 //---------------------------------------------------------------------
