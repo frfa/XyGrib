@@ -35,6 +35,7 @@ providers/GribCropper.h
 providers/IconRegridder.h
 providers/EcmwfProvider.h
 providers/MeteoFranceProvider.h
+providers/MfwamProvider.h
 providers/LegacyProxyProvider.h
 Grib2Record.h
 GribAnimator.h
@@ -94,6 +95,7 @@ providers/GribCropper.cpp
 providers/IconRegridder.cpp
 providers/EcmwfProvider.cpp
 providers/MeteoFranceProvider.cpp
+providers/MfwamProvider.cpp
 providers/LegacyProxyProvider.cpp
 Grib2Record.cpp
 GribAnimator.cpp
