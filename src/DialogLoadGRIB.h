@@ -141,6 +141,7 @@ class DialogLoadGRIB : public DialogBoxBase
         QString atmosphericModel;
         QString waveModel;
         double   xmin,ymin,xmax,ymax,resolution;
+        double   mfwamEstimateMB = 0;   // MFWAM download size, for the confirmation
         int     interval,days;
         QString cycle;
         

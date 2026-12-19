@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DwdIconProvider.h"
 #include "DwdComboProvider.h"
 #include "EcmwfProvider.h"
+#include "MfwamProvider.h"
 
 DialogLoadGRIB *globalDial;
 
@@ -1285,6 +1286,17 @@ void DialogLoadGRIB::setWaveSelectors ()
         cbRunCycle->insertItem (ind++, tr("0 hr"), "00");
         cbRunCycle->insertItem (ind++, tr("12 hr"), "12");
     }
+    else if (cbWvModel->currentText() == "MFWAM")
+    {
+        // One 0.1 deg item, shown but not editable: the grid (0.025 or 0.1
+        // deg) follows the area, see slotParameterUpdated()
+        cbResolution->addItem("0.1");
+        cbDays->addItems(QStringList()<< "1"<<"2"<<"3"<<"4");
+        ind = Util::getSetting("downloadIndNbDays", 1).toInt();
+        ind = Util::inRange(ind, 0, cbDays->count()-1);
+        cbDays->setCurrentIndex(ind);
+        cbRunCycle->addItem(tr("Last"), "last");
+    }
     else if (cbWvModel->currentText() == "WW3")
     {
         cbResolution->addItem("0.25");  // NOAA GFS-Wave global 0.25 deg
@@ -1370,12 +1382,18 @@ void DialogLoadGRIB::slotParameterUpdated ()
     auto *items = qobject_cast<QStandardItemModel *>(cbWvModel->model());
     auto *view = qobject_cast<QListView *>(cbWvModel->view());
     for (int i = 1; i < cbWvModel->count(); i++) {
-        const bool offered = (cbWvModel->itemText(i) == "ECMWF") == ecmwfAtm;
+        // MFWAM (Meteo-France) is wave-only: offered without an atmosphere model
+        const QString wvName = cbWvModel->itemText(i);
+        const bool offered = (wvName == "MFWAM")
+                ? (direct && cbModel->currentIndex() == 0)
+                : ((wvName == "ECMWF") == ecmwfAtm);
         if (items) items->item(i)->setEnabled(offered);
         if (view) view->setRowHidden(i, !offered);
     }
     if (cbWvModel->currentIndex() != 0
-            && (noWaves || (cbWvModel->currentText() == "ECMWF") != ecmwfAtm)) {
+            && (noWaves || (cbWvModel->currentText() == "ECMWF") != ecmwfAtm
+                || (cbWvModel->currentText() == "MFWAM"
+                    && !(direct && cbModel->currentIndex() == 0)))) {
         cbWvModel->setCurrentIndex(0);
         for (auto *chk : {chkWaveSig, chkWaveSwell, chkWaveWind,
                           chkWaveTotal, chkWaveModelWind}) {
@@ -1557,10 +1575,11 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // ICON-EU + GWAM/EWAM in a single file (DwdComboProvider), used when at
     // least one wave parameter is selected.
     bool comboModels = noProxy && DwdComboProvider::handles(atmosphericModel, waveModel);
-    // Total waves (mwd + tm10) are only available from DWD Open Data.
-    chkWaveTotal->setEnabled(dwdDirect || comboModels || waveModel == "ECMWF");
-    // Wind from the wave model (dd_10m + sp_10m): wave-only DWD downloads.
-    chkWaveModelWind->setEnabled(dwdDirect);
+    // Total waves (mwd + tm10): DWD Open Data, ECMWF and Meteo-France MFWAM.
+    chkWaveTotal->setEnabled(dwdDirect || comboModels || waveModel == "ECMWF"
+                             || waveModel == "MFWAM");
+    // Wind from the wave model (dd_10m + sp_10m): wave-only DWD and MFWAM downloads.
+    chkWaveModelWind->setEnabled(dwdDirect || waveModel == "MFWAM");
     bool dwdCombo = comboModels
                     && (chkWaveSig->isChecked() || chkWaveSwell->isChecked()
                         || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
@@ -1571,6 +1590,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
     bool ecmwfDirect = noProxy && atmosphericModel == "ECMWF";
     // Météo-France open data SP1 packages (MeteoFranceProvider)
     bool mfDirect = noProxy && (atmosphericModel.startsWith("Arpege") || atmosphericModel.startsWith("Arome"));
+    // Meteo-France MFWAM waves (MfwamProvider): wave-only, straight from Meteo-France
+    bool mfwamDirect = noProxy && MfwamProvider::handles(atmosphericModel, waveModel);
+    QString mfwamGrid;
     double ecmwfDownloadMB = 0;
     if (dwdDirect)
     {
@@ -1657,6 +1679,24 @@ void DialogLoadGRIB::slotParameterUpdated ()
         // whole and cropped here. About 0.7 MB per field at 0.25 deg and
         // 4.5 MB at 0.1 deg (CCSDS, 7 to 16 bits per value by parameter).
         ecmwfDownloadMB = steps * (nFields * (d < 0.2 ? 4.5 : 0.7) + nWave * 0.45);
+    }
+    else if (mfwamDirect)
+    {
+        // MFWAM files hold every parameter of a step: whole messages are
+        // downloaded for the selected steps and cropped here, so the size
+        // does not depend on the area; the grid (0.025 or 0.1 deg) does.
+        const bool regionalGrid = MfwamProvider::useRegional(xmin, xmax, ymin, ymax);
+        qint64 bytes = MfwamProvider::estimateBytes(xmin, xmax, ymin, ymax,
+                            chkWaveSig->isChecked(), chkWaveTotal->isChecked(),
+                            chkWaveSwell->isChecked(), chkWaveWind->isChecked(),
+                            chkWaveModelWind->isChecked(), days, interval);
+        estimate = (int) qMin<qint64>(bytes, 2000000000LL);
+        mfwamEstimateMB = bytes / 1048576.0;
+        mfwamGrid = regionalGrid ? "0.025" : "0.1";
+        if (cbResolution->count() == 1 && cbResolution->itemText(0) != mfwamGrid) {
+            QSignalBlocker blocker(cbResolution);
+            cbResolution->setItemText(0, mfwamGrid);
+        }
     }
     else if (mfDirect)
     {
@@ -1754,6 +1794,12 @@ void DialogLoadGRIB::slotParameterUpdated ()
     // pressure levels and Skew-T data make bigger files).
     // ECMWF open data likewise (EcmwfProvider).
     const double maxKB = (dwdDirect || dwdCombo || iconDirect || ecmwfDirect) ? 102400 : 51200;
+    // MFWAM: the size is what is downloaded and has no cap; a large request
+    // is confirmed in slotBtOK()
+    if (mfwamDirect)
+        sizeMsg = (estimate > 0)
+                ? tr("Size: ≃ ") + ssz + tr(" - download (%1° grid)").arg(mfwamGrid)
+                : tr("Size: ≃ ") + ssz + tr(" - NOTE: No wave parameters are selected!");
     if (mfDirect)
         sizeMsg = tr("Size: ≃ ") + ssz;
     else if (dwdDirect || dwdCombo || iconDirect || ecmwfDirect)
@@ -1763,7 +1809,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
                    .arg(ecmwfDownloadMB, 0, 'f', 0);
     slotGribMessage(sizeMsg);
 
-    if (estimate == 0 || (!mfDirect && estKB > maxKB))
+    if (estimate == 0 || (!mfDirect && !mfwamDirect && estKB > maxKB))
         btOK->setEnabled(false);
     else
         btOK->setEnabled(true);
@@ -1772,6 +1818,18 @@ void DialogLoadGRIB::slotParameterUpdated ()
 void DialogLoadGRIB::slotBtOK()
 {
     setCursor(Qt::WaitCursor);
+    // MFWAM downloads whole messages for every step: a large request is
+    // confirmed first, with its cost
+    if (MfwamProvider::handles(atmosphericModel, waveModel) && mfwamEstimateMB > 100.0) {
+        const int answer = QMessageBox::question(this, tr("Large download"),
+                tr("This request will download about %1 MB. Continue?")
+                    .arg(mfwamEstimateMB, 0, 'f', 0),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            unsetCursor();
+            return;
+        }
+    }
     btCancel->setText(tr("Stop"));
     loadInProgress = true;
     btOK->setEnabled(false);
@@ -1949,7 +2007,7 @@ QFrame *DialogLoadGRIB::createFrameButtonsZone(QWidget *parent)
     //Wave model combobox
     cbWvModel = new QComboBox(this);
     assert(cbWvModel);
-    cbWvModel->addItems(QStringList()<< tr("None") << "WW3"<< "GWAM" << "EWAM" << "ECMWF"  );
+    cbWvModel->addItems(QStringList()<< tr("None") << "WW3"<< "GWAM" << "EWAM" << "ECMWF" << "MFWAM" );
     cbWvModel->setMinimumWidth (sizemin);
     ind = Util::getSetting("downloadIndWaveModel", 0).toInt();
     ind = Util::inRange(ind, 0, cbWvModel->count()-1);
