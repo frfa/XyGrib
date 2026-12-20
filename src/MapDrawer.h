@@ -60,6 +60,15 @@ friend class Terrain;	// TODO (or not) getters setters
 				Projection *proj
 			);
 		
+		// Overview drawn behind the map while dragging or zooming, where
+		// the map image does not reach yet: sea, land, colour map and
+		// coastlines only (at a lower resolution: arrows and labels would
+		// be enlarged). detail: projection whose coastline detail to use;
+		// lineScale: the lines' width factor (the image is enlarged).
+		void draw_Overview (QPainter &pnt, Projection *proj,
+		                    Projection *detail, GriddedPlotter *plotter,
+		                    double lineScale);
+
 		// Cartouche : dates de la prévision courante + infos générales
 		void draw_Cartouche_Gridded (
 					QPainter &pnt, const Projection *proj, 

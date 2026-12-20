@@ -27,6 +27,7 @@ class MainWindow;
 
 //======================================================================
 // xygrib -selftest:<output dir> -selftest-grib:<test.grib2> [-selftest-online]
+//        [-selftest-size:<width>x<height>]   (the window's size)
 //
 // Runs the same checks on every platform and writes report.json plus a
 // few files (rendered maps, meteotable export, downloaded GRIBs) to the

@@ -86,6 +86,7 @@ static QJsonArray toArray (const QList<QByteArray> &list)
 // Test modes from the command line
 static QString gSelfTestDir, gSelfTestGrib;
 static bool gSelfTestOnline = false, gCheckWaylandDialog = false, gCheckMenuKeys = false;
+static QSize gSelfTestSize;	// -selftest-size:WxH, the window's size (default: as saved)
 
 bool SelfTest::parseOption (const QString &arg)
 {
@@ -95,6 +96,11 @@ bool SelfTest::parseOption (const QString &arg)
         gSelfTestGrib = arg.mid(QString("-selftest-grib:").size());
     else if (arg == "-selftest-online")
         gSelfTestOnline = true;
+    else if (arg.startsWith("-selftest-size:")) {
+        const QStringList wh = arg.mid(QString("-selftest-size:").size()).split('x');
+        if (wh.size() == 2)
+            gSelfTestSize = QSize(wh[0].toInt(), wh[1].toInt());
+    }
     else if (arg == "-check-wayland-dialog")
         gCheckWaylandDialog = true;
     else if (arg == "-check-menu-keys")
@@ -115,6 +121,8 @@ static void startWaylandDialogCheck (MainWindow *win);
 void SelfTest::start (MainWindow *win)
 {
     if (!gSelfTestDir.isEmpty()) {
+        if (gSelfTestSize.isValid())
+            win->resize(gSelfTestSize);
         QTimer::singleShot(1000, win, [win]() {
             SelfTest test(win, gSelfTestDir, gSelfTestGrib, gSelfTestOnline);
             QApplication::exit(test.run());
@@ -205,6 +213,8 @@ void SelfTest::evaluate ()
         fail("test GRIB file not decoded or not shown");
     if (!report.value("render").toObject()["ok"].toBool())
         fail("map not rendered");
+    if (!report.value("fastDrag").toObject()["ok"].toBool())
+        fail("map fast drag: " + report.value("fastDrag").toObject()["error"].toString());
     if (!report.value("pan").toObject()["ok"].toBool())
         fail("map drag: " + report.value("pan").toObject()["error"].toString());
     if (!report.value("panMatch").toObject()["ok"].toBool())
@@ -522,11 +532,11 @@ void SelfTest::checkPan ()
 
 //---------------------------------------------------------------------
 // A fast drag (about 2.5 px/ms, a quick flick of the hand) may outrun the
-// background drawing: the edge it uncovers is then filled with the sea
-// colour until the next image is ready. The image is drawn wider on that
-// side, as far as the drag goes meanwhile. Measured only (it depends on
-// the machine's speed): how many paints showed a filled part, and the
-// largest part filled.
+// background drawing. The image is drawn wider on the side the drag
+// uncovers, and what it does not reach yet shows the overview (3x3 views,
+// lower resolution). Measured only (it depends on the machine's speed):
+// paints that still showed a plain colour, the largest part of the view
+// left so, and paints that showed the overview.
 void SelfTest::checkFastDrag ()
 {
     QJsonObject r;
@@ -545,6 +555,12 @@ void SelfTest::checkFastDrag ()
     idleWait(400);
     terre->finishRendering();
     terre->repaint();
+    // then the overview, in the background
+    for (int i = 0; i < 100 && !terre->hasOverview(); i++)
+        idleWait(30);
+    r["overviewReady"] = terre->hasOverview();
+    r["overviewDrawMs"] = terre->overviewDrawMs();
+    const int overviewsBefore = terre->overviewDrawCount();
     auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
         QMouseEvent e(type, QPointF(pos), QPointF(terre->mapToGlobal(pos)),
                       Qt::LeftButton, buttons, Qt::NoModifier);
@@ -558,10 +574,16 @@ void SelfTest::checkFastDrag ()
     const QPoint step (20, 2);
     QElapsedTimer drag;
     drag.start();
+    bool saved = false;
     for (int i = 0; i < moves; i++) {
         pos += step;
         mouse(QEvent::MouseMove, pos, Qt::LeftButton);
         terre->repaint();
+        // the first frame with the overview at the edge, to look at
+        if (!saved && terre->overviewPaintCount() > 0) {
+            terre->grab().save(outDir + "/fastdrag_overview.png");
+            saved = true;
+        }
         idleWait(8);
     }
     r["dragMs"] = double(drag.elapsed());
@@ -569,12 +591,95 @@ void SelfTest::checkFastDrag ()
     r["paints"] = moves;
     r["uncoveredPaints"] = terre->uncoveredPaintCount();
     r["uncoveredMaxPercent"] = qRound(terre->uncoveredMaxFraction() * 1000) / 10.0;
+    r["overviewPaints"] = terre->overviewPaintCount();
+    r["overviewDrawsDuringDrag"] = terre->overviewDrawCount() - overviewsBefore;
     r["lastDrawMs"] = terre->lastDrawMs();
     mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
     terre->finishRendering();
     terre->repaint();
+    if (saved)
+        terre->grab().save(outDir + "/fastdrag_after.png");
+
+    // A flick, faster than any drawing: most of the uncovered part shows
+    // the overview. It must be where the map is: compared with the map
+    // drawn after the release at the same place, over a zone covered by
+    // the overview only, the best shift is (0,0) (coastlines, colours;
+    // the overview has a third of the resolution: 1 px tolerated).
+    // over the Atlantic and the data (colour map)
+    win->proj->setVisibleArea(-30, 35, 10, 58);
+    terre->setProjection(win->proj);
+    terre->repaint();
+    idleWait(400);
+    terre->finishRendering();
+    for (int i = 0; i < 100 && !terre->overviewUpToDate(); i++)
+        idleWait(30);
+    const int W = terre->width(), H = terre->height();
+    // towards the west: the data, east of the view, comes in
+    pos = QPoint(W * 7 / 8, H / 2);
+    mouse(QEvent::MouseButtonPress, pos, Qt::LeftButton);
+    terre->repaint();
+    terre->resetUncovered();
+    const int flick = qMin(300, W / 2);
+    for (int i = 0; i < 6; i++) {
+        pos -= QPoint(flick / 6, 0);
+        mouse(QEvent::MouseMove, pos, Qt::LeftButton);
+    }
+    terre->repaint();
+    const QImage pv = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    const bool shownOverview = terre->overviewPaintCount() > 0;
+    mouse(QEvent::MouseButtonRelease, pos, Qt::NoButton);
+    terre->finishRendering();
+    terre->repaint();
+    const QImage fu = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    pv.save(outDir + "/flick_overview.png");
+    fu.save(outDir + "/flick_after.png");
+    // the zone: right of what the map image covered (its margin is at
+    // most a sixth of the view); in image pixels
+    const double dpr = pv.width() / double(qMax(1, W));
+    const int sm = 6;
+    const int zw = flick - W / 6 - 2 * sm - 8;
+    const QRect zone (int((W - sm - 4 - zw) * dpr), int(H * 0.2 * dpr),
+                      int(zw * dpr), int(H * 0.6 * dpr));
+    auto diff = [&](int dx, int dy) {
+        qint64 sum = 0, n = 0;
+        for (int y = zone.top(); y <= zone.bottom(); y++) {
+            const QRgb *la = reinterpret_cast<const QRgb*>(pv.constScanLine(y + dy));
+            const QRgb *lb = reinterpret_cast<const QRgb*>(fu.constScanLine(y));
+            for (int x = zone.left(); x <= zone.right(); x++) {
+                const QRgb p = la[x + dx], q = lb[x];
+                sum += qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q))
+                       + qAbs(qBlue(p) - qBlue(q));
+                n ++;
+            }
+        }
+        return n ? double(sum) / n : 0.0;
+    };
+    int bx = 0, by = 0;
+    const bool zoneOk = zone.width() > 20 && zone.height() > 20
+                        && pv.size() == fu.size();
+    double best = zoneOk ? diff(0, 0) : 0;	// (0,0) unless clearly better
+    if (zoneOk)
+        for (int dy = -sm; dy <= sm; dy++)
+            for (int dx = -sm; dx <= sm; dx++) {
+                const double d = diff(dx, dy);
+                if (d < best * 0.98 - 0.01) { best = d; bx = dx; by = dy; }
+            }
+    QJsonObject f;
+    f["overviewShown"] = shownOverview;
+    f["uncoveredPaints"] = terre->uncoveredPaintCount();
+    f["zoneOk"] = zoneOk;
+    f["bestShiftX"] = bx;
+    f["bestShiftY"] = by;
+    f["diffAtBest"] = qRound(best * 100) / 100.0;
+    f["diffAtZero"] = zoneOk ? qRound(diff(0, 0) * 100) / 100.0 : 0;
+    r["flick"] = f;
     terre->setMouseLeftSelect(true);
     r["ok"] = true;
+    if (!shownOverview)
+        r["ok"] = false, r["error"] = "flick: the overview was not shown";
+    else if (zoneOk && (qAbs(bx) > 1 || qAbs(by) > 1))
+        r["ok"] = false, r["error"] = QString("flick: the overview is %1,%2 px away from the map")
+                                      .arg(bx).arg(by);
     report["fastDrag"] = r;
 }
 

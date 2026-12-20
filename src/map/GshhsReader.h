@@ -118,8 +118,15 @@ class GshhsReader
         void drawRivers (QPainter &pnt, Projection *proj);
         
         bool gshhsFilesExists(int quality);
-        
+
+        // Keeps the detail chosen for proj until released: a map drawn at a
+        // lower resolution (overview) must not switch it, the coastlines
+        // read for it would be read again for the next drawing.
+        void holdQuality (Projection *proj);
+        void releaseQuality ()  { qualityHeld = false; }
+
     private:
+        bool qualityHeld = false;
         int quality, userPreferredQuality;  // 5 levels: 0=low ... 4=full
         int  getQuality()   {return quality;}
         void setQuality (int quality);
