@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMessageBox>
 
 #include "Terrain.h"
+#include "LonLatGrid.h"
 #include "Orthodromie.h"
 #include "Font.h"
 #include "DataQString.h"
@@ -304,6 +305,12 @@ void Terrain::renderMap (Projection *rproj, Projection *vproj,
     out->cartouche = QImage();
     out->cartoucheRect = QRect();
     const bool grib = currentFileType == DATATYPE_GRIB && griddedPlot != nullptr;
+    out->plain = QImage();
+    drawer->plainOut = &out->plain;
+    out->lines = MapLines();
+    drawer->linesOut = &out->lines;
+    out->labels = MapLabels();
+    drawer->labelsOut = &out->labels;
     {
         QPainter pnt (&out->map);
         // the plotter is not set while a file is being loaded: draw only the map
@@ -316,6 +323,9 @@ void Terrain::renderMap (Projection *rproj, Projection *vproj,
         else
             drawer->draw_GSHHS (pnt, true, earthValid, rproj);
     }
+    drawer->plainOut = nullptr;
+    drawer->linesOut = nullptr;
+    drawer->labelsOut = nullptr;
     // The cartouche (date, data, layers) has its own image of the view's
     // size: it stays in its corner while the map image is moved.
     if (grib && drawCartouche && griddedPlot->isReaderOk()) {
@@ -1610,9 +1620,27 @@ void Terrain::paintEvent(QPaintEvent *)
             }
         }
         pnt.setTransform(t);
-        if (t.type() > QTransform::TxTranslate)
+        // zoomed: without its lines and labels, which would be scaled too
+        const bool scaled = t.type() > QTransform::TxTranslate;
+        if (scaled)
             pnt.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        pnt.drawImage(0, 0, shown.map);
+        if (scaled && !shown.plain.isNull()) {
+            pnt.drawImage(0, 0, shown.plain);
+            pnt.setRenderHint(QPainter::Antialiasing, true);
+            shown.lines.draw(pnt, devicePixelRatioF());
+            if (drawer->showLonLatGrid) {
+                // for the current view, over all of it (a few lines)
+                pnt.resetTransform();
+                LonLatGrid grid;
+                grid.drawLonLatGrid(pnt, proj);
+                pnt.setTransform(t);
+            }
+            shown.labels.draw(pnt, t, rect());
+            pnt.setRenderHint(QPainter::Antialiasing, false);
+            pnt.setRenderHint(QPainter::Antialiasing, false);
+        }
+        else
+            pnt.drawImage(0, 0, shown.map);
         pnt.resetTransform();
         pnt.setRenderHint(QPainter::SmoothPixmapTransform, false);
         if (!shown.cartouche.isNull())

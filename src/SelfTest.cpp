@@ -866,12 +866,23 @@ void SelfTest::checkZoomMatch ()
                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
         const int drawsBefore = terre->fullDrawCount();
         QCoreApplication::sendEvent(terre, &e);
-        const QImage preview = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        // Compared in the map image's pixels (the widget's): on a screen
+        // with 2 device pixels per widget pixel, the preview's lines are
+        // drawn sharp at the screen's resolution and the new map's are its
+        // image enlarged, wider and blurred; the difference would decide
+        // the shift there, not the places.
+        auto grabMap = [terre]() {
+            QImage img = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            if (img.size() != terre->size())
+                img = img.scaled(terre->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            return img;
+        };
+        const QImage preview = grabMap();
         const bool wasPreview = terre->fullDrawCount() == drawsBefore && terre->isPreviewing();
         terre->finishRendering();
-        const QImage full = terre->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const QImage full = grabMap();
         const int m = 6;
-        // the zoom's centre, in the image's (device) pixels
+        // the zoom's centre
         const int iw = full.width(), ih = full.height();
         const int zw = qMin(240, iw / 2 - 2 * m);
         const int zh = qMin(240, ih / 2 - 2 * m);
@@ -882,14 +893,11 @@ void SelfTest::checkZoomMatch ()
                 const int d = meanDiff(preview, full, dx, dy, zone);
                 if (d < best) { best = d; bx = dx; by = dy; }
             }
-        // The map image has the widget's pixels; on a screen with 2 device
-        // pixels per widget pixel, the scaled preview can only be placed to
-        // half a map pixel: 1 device pixel
-        const int tolerance = int(terre->devicePixelRatioF() / 2);
+        const int tolerance = 0;	// map pixels
         o["previewGrabbed"] = wasPreview;
         o["bestShiftX"] = bx;
         o["bestShiftY"] = by;
-        o["toleranceDevicePx"] = tolerance;
+        o["toleranceMapPx"] = tolerance;
         o["diffAtBest"] = best / 100.0;
         preview.save(outDir + "/zoom_" + p.first + "_preview.png");
         full.save(outDir + "/zoom_" + p.first + "_full.png");

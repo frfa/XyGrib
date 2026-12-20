@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Projection.h"
 #include "Util.h"
 #include "Font.h"
+#include "MapLines.h"
 
 //==========================================================
 class GisPoint {
@@ -83,6 +84,10 @@ class GisCity : public GisPoint
 
 	private:
 	    int     x0, y0;   // for drawing
+		// the name's size in its font (measured once: GisReader::drawCitiesNames)
+		int     nameW = 0, nameH = 0;
+		unsigned nameGen = 0;
+		friend class GisReader;
 };
 
 //==========================================================
@@ -93,11 +98,16 @@ class GisReader
         ~GisReader();
         
         void drawCountriesNames (QPainter &pnt, Projection *proj);
-        void drawCitiesNames (QPainter &pnt, Projection *proj, int level);
+        // out: also keeps the names drawn there (if not null)
+        void drawCitiesNames (QPainter &pnt, Projection *proj, int level,
+                              MapLabels *out = nullptr);
     
     private:
         std::vector <GisPoint*> lsCountries;
         std::vector <GisCity*>  lsCities;
+        // the cities' fonts the names were measured with
+        QFont    cityFonts[5];
+        unsigned cityFontsGen = 0;
         
         void clearLists();
 };
