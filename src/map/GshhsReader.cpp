@@ -599,8 +599,17 @@ void GshhsReader::drawRivers( QPainter &pnt, Projection *proj)
 }
 
 //-----------------------------------------------------------------------
+void GshhsReader::holdQuality(Projection *proj)
+{
+	qualityHeld = false;
+	selectBestQuality(proj);
+	qualityHeld = true;
+}
+//-----------------------------------------------------------------------
 void GshhsReader::selectBestQuality(Projection *proj)
 {
+	if (qualityHeld)
+		return;
 	double gshhsRangsThreshold = 200;	// FIXME
 	isUsingRangsReader = proj->getCoefremp()<gshhsRangsThreshold;
 	

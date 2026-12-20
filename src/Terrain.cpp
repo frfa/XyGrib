@@ -88,6 +88,16 @@ Terrain::Terrain (QWidget *parent, Projection *proj, std::shared_ptr<GshhsReader
     nbFullDraws = 0;
     nbUncoveredPaints = 0;
     uncoveredMax = 0;
+    lastRenderOverview = false;
+    plainShown = false;
+    sinceContentChange.start();
+    // the overview once the map is left alone for a moment: changes made
+    // one after the other (dates...) do not wait for it
+    timerOverview = new QTimer(this);
+    timerOverview->setSingleShot(true);
+    connect(timerOverview, &QTimer::timeout, this, [this]() { startRender(); });
+    nbOverviewDraws = 0;
+    nbOverviewPaints = 0;
     dragClock.start();
     lastDragMs = 0;
     dragVX = dragVY = 0;
@@ -288,6 +298,8 @@ void Terrain::renderMap (Projection *rproj, Projection *vproj,
 
     out->map = QImage(rproj->getW(), rproj->getH(), QImage::Format_RGB32);
     out->margin = margin;
+    out->place = QTransform::fromTranslate(-margin.x(), -margin.y());
+    out->isOverview = false;
     out->frame = frame;
     out->cartouche = QImage();
     out->cartoucheRect = QRect();
@@ -332,6 +344,84 @@ void Terrain::renderMap (Projection *rproj, Projection *vproj,
     out->ms = t.nsecsElapsed() / 1e6;
     out->valid = true;
 }
+static void lowerThreadPriority();
+//---------------------------------------------------------
+// Draws the overview for oproj into out (render thread, as renderMap).
+void Terrain::renderOverview (Projection *oproj, Projection *detail,
+                              QTransform place, const QTransform &frame,
+                              MapImage *out)
+{
+    const double k = std::sqrt(std::abs(place.determinant()));
+    QElapsedTimer t;
+    t.start();
+    out->map = QImage(oproj->getW(), oproj->getH(), QImage::Format_RGB32);
+    out->map.fill (drawer->seaColor);
+    {
+        QPainter pnt (&out->map);
+        const bool grib = currentFileType == DATATYPE_GRIB && griddedPlot != nullptr;
+        drawer->draw_Overview (pnt, oproj, detail, grib ? griddedPlot : nullptr,
+                               k > 0 ? 1 / k : 1);
+    }
+    out->margin = QPoint();
+    out->place = place;
+    out->isOverview = true;
+    out->frame = frame;
+    out->cartouche = QImage();
+    out->cartoucheRect = QRect();
+    out->ms = t.nsecsElapsed() / 1e6;
+    out->valid = true;
+}
+//---------------------------------------------------------
+// The overview is drawn again when there is none (changed data, date,
+// layers...), when the view is less than half a view from its edge, or
+// zoomed in more than 1.5 times since (too blurred).
+bool Terrain::overviewDue() const
+{
+    if (!overview.valid)
+        return true;
+    if (overview.frame == viewTransform)	// drawn for this view: as good as it gets
+        return false;
+    const QTransform t = overview.place * overview.frame.inverted() * viewTransform;
+    const double k = std::sqrt(std::abs(overview.place.determinant()));
+    if (std::sqrt(std::abs(t.determinant())) > 1.5 * k)
+        return true;
+    const int W = width(), H = height();
+    const QRectF need = QRectF(rect()).adjusted(-W/2, -H/2, W/2, H/2);
+    return !t.mapRect(QRectF(overview.map.rect())).contains(need);
+}
+//---------------------------------------------------------
+void Terrain::startOverviewRender()
+{
+    const int W = width(), H = height();
+    if (W < 4 || H < 4)
+        return;
+    Projection *detail = proj->clone();
+    Projection *oproj = proj->clone();
+    // same size as the view, a third of the scale: 3x3 views around it
+    oproj->setScale (proj->getScale() / 3);
+    const double k = proj->getScale() / oproj->getScale();
+    // around the view's centre (lines are drawn at the pixels' corners:
+    // position i of a projection is at i in both images)
+    const QTransform place = QTransform::fromTranslate(-(W/2), -(H/2))
+                           * QTransform::fromScale(k, k)
+                           * QTransform::fromTranslate(W/2, H/2);
+    const QTransform frame = viewTransform;
+    renderRunning = true;
+    lastRenderOverview = true;
+    plainShown = false;
+    const quint64 gen = ++renderGen;
+    renderThread = std::thread([this, oproj, detail, place, frame, gen]() {
+        lowerThreadPriority();
+        renderOverview (oproj, detail, place, frame, &rendered);
+        delete oproj;
+        delete detail;
+        QMetaObject::invokeMethod (this, [this, gen]() {
+            if (gen == renderGen)
+                waitForRender();
+            startRender();
+        }, Qt::QueuedConnection);
+    });
+}
 //---------------------------------------------------------
 // The interface thread first: on a slow or busy machine, moves are shown
 // at once and the drawing takes what is left. Threads started by this one
@@ -350,12 +440,35 @@ static void lowerThreadPriority()
 // thread (mustRedraw) is left to paintEvent.
 void Terrain::startRender()
 {
-    if (renderRunning || renderHold > 0 || !viewDirty)
+    if (renderRunning || renderHold > 0)
         return;
     if (mustRedraw || !shown.valid) {
-        update();
+        if (viewDirty)
+            update();
         return;
     }
+    // The overview: when the map is left alone, or during a drag that
+    // went past the margin and the overview (every other drawing then, the
+    // map image first; a slower drag, within the margin, needs none; an
+    // image without margin, just after a change, is followed by one with)
+    if (overviewDue()) {
+        if (isDraggingMapEnCours && viewDirty && !lastRenderOverview && plainShown
+                && !shown.margin.isNull()) {
+            startOverviewRender();
+            return;
+        }
+        if (!viewDirty && !isDraggingMapEnCours && !timerZoomWheel->isActive()) {
+            const qint64 quiet = 500 - sinceContentChange.elapsed();
+            if (quiet > 0)
+                timerOverview->start(int(quiet));
+            else
+                startOverviewRender();
+            return;
+        }
+    }
+    if (!viewDirty)
+        return;
+    lastRenderOverview = false;
     const int M = renderMargin();
     const int W = width(), H = height();
     // wider on the side a drag is uncovering
@@ -400,12 +513,23 @@ void Terrain::waitForRender()
 //---------------------------------------------------------
 void Terrain::adoptRender()
 {
+    if (rendered.isOverview) {
+        overview = rendered;
+        rendered = MapImage();
+        nbOverviewDraws ++;
+        update();
+        return;
+    }
     shown = rendered;
     rendered = MapImage();
+    plainShown = false;	// judged again with this image
     nbFullDraws ++;
     lastFullDrawMs = shown.ms;
     if (!viewDirty && shown.frame == viewTransform) {
-        // up to date: back to the identity, no rounding piling up
+        // up to date: back to the identity, no rounding piling up; the
+        // overview stays where it is on the screen
+        if (overview.valid)
+            overview.frame = (overview.frame.inverted() * viewTransform).inverted();
         viewTransform = QTransform();
         shown.frame = QTransform();
     }
@@ -1444,6 +1568,8 @@ void Terrain::paintEvent(QPaintEvent *)
         MapImage img;
         renderMap (rproj.get(), rproj.get(), QPoint(), earthValid, viewTransform, &img);
         shown = img;
+        overview = MapImage();	// for other data, date, layers: drawn again
+        sinceContentChange.restart();
         nbFullDraws ++;
         lastFullDrawMs = shown.ms;
         lastPaintRendered = true;
@@ -1453,19 +1579,35 @@ void Terrain::paintEvent(QPaintEvent *)
     }
     // The last image, moved and zoomed to the current view
     if (shown.valid) {
-        QTransform t = QTransform::fromTranslate(-shown.margin.x(), -shown.margin.y())
-                     * shown.frame.inverted() * viewTransform;
+        QTransform t = shown.place * shown.frame.inverted() * viewTransform;
         if (t.type() <= QTransform::TxTranslate)	// exact pixels
             t = QTransform::fromTranslate(qRound(t.dx()), qRound(t.dy()));
         const QRectF covered = t.mapRect(QRectF(shown.map.rect()));
         if (!covered.contains(QRectF(rect()))) {
             pnt.fillRect(rect(), drawer->seaColor);
-            const QRectF in = covered.intersected(QRectF(rect()));
+            QRectF in = covered.intersected(QRectF(rect()));
+            if (overview.valid) {
+                const QTransform to = overview.place * overview.frame.inverted()
+                                    * viewTransform;
+                pnt.setTransform(to);
+                pnt.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                pnt.drawImage(0, 0, overview.map);
+                pnt.resetTransform();
+                pnt.setRenderHint(QPainter::SmoothPixmapTransform, false);
+                nbOverviewPaints ++;
+                const QRectF oin = to.mapRect(QRectF(overview.map.rect()))
+                                     .intersected(QRectF(rect()));
+                if (oin.width() * oin.height() > in.width() * in.height())
+                    in = oin;
+            }
+            // what is left with the plain colour
             const double area = double(width()) * height();
-            nbUncoveredPaints ++;
-            if (area > 0)
-                uncoveredMax = qMax(uncoveredMax,
-                                    1.0 - in.width() * in.height() / area);
+            const double left = area > 0 ? 1.0 - in.width() * in.height() / area : 0;
+            if (left > 0.001) {
+                plainShown = true;
+                nbUncoveredPaints ++;
+                uncoveredMax = qMax(uncoveredMax, left);
+            }
         }
         pnt.setTransform(t);
         if (t.type() > QTransform::TxTranslate)

@@ -71,7 +71,14 @@ public:
 	// image did not reach that far yet), and the largest part filled
 	int   uncoveredPaintCount () const { return nbUncoveredPaints; }
 	double uncoveredMaxFraction () const { return uncoveredMax; }
-	void  resetUncovered () { nbUncoveredPaints = 0; uncoveredMax = 0; }
+	void  resetUncovered () { nbUncoveredPaints = 0; uncoveredMax = 0;
+	                          nbOverviewPaints = 0; }
+	// paints where the overview filled what the map image did not reach
+	int   overviewPaintCount () const { return nbOverviewPaints; }
+	int   overviewDrawCount () const { return nbOverviewDraws; }
+	bool  hasOverview () const { return overview.valid; }
+	double overviewDrawMs () const { return overview.ms; }
+	bool  overviewUpToDate () const { return overview.valid && !overviewDue(); }
 	bool  isFullRedrawDue () const { return false; }	// redraws are not waited for
 	// Background map drawing: wait for the one running; wait until the map
 	// shown is the one for the current view; none while held (animation
@@ -212,6 +219,8 @@ private:
     struct MapImage {
         QImage     map;          // margin + view + margin
         QPoint     margin;       // left and top margins (the view's place)
+        QTransform place;        // image -> view (as it was at frame)
+        bool       isOverview = false;
         QImage     cartouche;    // view size, transparent around the cartouche
         QRect      cartoucheRect;
         QTransform frame;        // viewTransform when drawing started
@@ -219,6 +228,22 @@ private:
         bool       valid = false;
     };
     MapImage    shown;          // in the widget
+    // Behind it, where it does not reach: 3x3 views at a third of the
+    // resolution, drawn when the map is left alone (sea, land, colour map,
+    // coastlines). Fast drags and zooming out show it at the edges
+    // instead of a plain colour, until the map image follows.
+    MapImage    overview;
+    QElapsedTimer sinceContentChange;
+    QTimer      *timerOverview;
+    bool        lastRenderOverview;
+    bool        plainShown;     // a paint showed the plain colour (no image there)
+    int         nbOverviewDraws;
+    int         nbOverviewPaints;
+    bool        overviewDue () const;
+    void        startOverviewRender ();
+    void        renderOverview (Projection *oproj, Projection *detail,
+                                QTransform place, const QTransform &frame,
+                                MapImage *out);
     MapImage    rendered;       // being drawn by renderThread
     // Reference frame -> screen; follows the drags and zooms since then.
     // An image drawn at frame F is shown with inverse(F) * viewTransform.

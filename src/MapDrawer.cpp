@@ -292,6 +292,39 @@ void MapDrawer::draw_GSHHS (
 }
 
 //=======================================================================
+// Overview: the background layers only, into pnt (the images kept for
+// the map, imgEarth and imgAll, are left as they are)
+//=======================================================================
+void MapDrawer::draw_Overview (QPainter &pnt, Projection *proj,
+                               Projection *detail, GriddedPlotter *plotter,
+                               double lineScale)
+{
+    // as wide as on the map once enlarged (a width of 0 is 1 pixel)
+    auto thinner = [lineScale](QPen pen) {
+        pen.setWidthF(qMax(pen.widthF(), 1.0) * lineScale);
+        return pen;
+    };
+    GshhsReader *gshhs = gshhsReader.get();
+    if (gshhs != nullptr) {
+        gshhs->holdQuality (detail);
+        pnt.setRenderHint (QPainter::Antialiasing, false);
+        gshhs->drawBackground (pnt, proj, seaColor, backgroundColor);
+        gshhs->drawContinents (pnt, proj, seaColor, landColor);
+    }
+    pnt.setRenderHint (QPainter::Antialiasing, true);
+    if (plotter != nullptr && plotter->isReaderOk())
+        plotter->draw_ColoredMapPlain (colorMapData, colorMapSmooth, pnt, proj);
+    if (gshhs != nullptr) {
+        pnt.setPen (thinner(seaBordersPen));
+        gshhs->drawSeaBorders (pnt, proj);
+        if (showCountriesBorders) {
+            pnt.setPen (thinner(boundariesPen));
+            gshhs->drawBoundaries (pnt, proj);
+        }
+        gshhs->releaseQuality ();
+    }
+}
+//=======================================================================
 // Gridded data
 //=======================================================================
 void MapDrawer::draw_GSHHS_and_GriddedData (
