@@ -237,20 +237,49 @@ void MapDrawer::draw_Map_Background(bool isEarthMapValid, Projection *proj)
 	pnt.drawImage(0,0, *imgEarth);
 }
 //----------------------------------------------------------------------
+void MapDrawer::beginLines (Projection *proj)
+{
+	endLines();
+	if (linesOut == nullptr)
+		return;
+	*linesOut = MapLines();
+	linesDev.reset(new MapLinesRecorder(linesOut, proj->getW(), proj->getH()));
+	linesRec = new QPainter(linesDev.get());
+	linesRec->setBrush(Qt::NoBrush);
+}
+void MapDrawer::endLines ()
+{
+	delete linesRec;
+	linesRec = nullptr;
+	linesDev.reset();
+}
+void MapDrawer::recordLines (const QPen &pen, const std::function<void(QPainter&)> &draw)
+{
+	if (linesRec == nullptr)
+		return;
+	linesRec->setPen(pen);
+	linesRec->setBrush(Qt::NoBrush);
+	draw(*linesRec);
+}
+//----------------------------------------------------------------------
 void MapDrawer::draw_Map_Foreground(QPainter &pnt, Projection *proj)
 {
     if (gshhsReader.get() != nullptr)
 	{
+		GshhsReader *g = gshhsReader.get();
 		pnt.setPen(seaBordersPen);
-		gshhsReader.get()->drawSeaBorders(pnt, proj);
+		g->drawSeaBorders(pnt, proj);
+		recordLines(seaBordersPen, [&](QPainter &p) { g->drawSeaBorders(p, proj); });
 
 		if (showCountriesBorders) {
 			pnt.setPen(boundariesPen);
-			gshhsReader.get()->drawBoundaries(pnt, proj);
+			g->drawBoundaries(pnt, proj);
+			recordLines(boundariesPen, [&](QPainter &p) { g->drawBoundaries(p, proj); });
 		}
 		if (showRivers) {
 			pnt.setPen(riversPen);
-			gshhsReader.get()->drawRivers(pnt, proj);
+			g->drawRivers(pnt, proj);
+			recordLines(riversPen, [&](QPainter &p) { g->drawRivers(p, proj); });
 		}
 	}
 	if (showLonLatGrid) {
@@ -261,7 +290,9 @@ void MapDrawer::draw_Map_Foreground(QPainter &pnt, Projection *proj)
 		gisReader.get()->drawCountriesNames(pnt, proj);
 	}
 	if (showCitiesNamesLevel > 0) {
-		gisReader.get()->drawCitiesNames(pnt, proj, showCitiesNamesLevel);
+		if (labelsOut != nullptr)
+			*labelsOut = MapLabels();
+		gisReader.get()->drawCitiesNames(pnt, proj, showCitiesNamesLevel, labelsOut);
 	}
 }
 
@@ -280,12 +311,16 @@ void MapDrawer::draw_GSHHS (
 		// Dessin du fond de carte
 		//===================================================
 		draw_Map_Background (isEarthMapValid, proj);
+		if (plainOut != nullptr)
+			*plainOut = imgAll->copy();
+		beginLines(proj);
 		//===================================================
 		// Dessin des bordures et frontières
 		//===================================================
 		QPainter pnt (imgAll);
 		pnt.setRenderHint (QPainter::Antialiasing, true);
 		draw_Map_Foreground (pnt, proj);
+		endLines();
     }
     // Recopie l'image complète
     pntGlobal.drawImage (0,0, *imgAll);
@@ -341,6 +376,7 @@ void MapDrawer::draw_GSHHS_and_GriddedData (
 		// Dessin du fond de carte
 		//===================================================
 		draw_Map_Background (isEarthMapValid, proj);
+		beginLines(proj);
 		//===================================================
 		// Dessin des données Meteo
 		//===================================================
@@ -352,6 +388,7 @@ void MapDrawer::draw_GSHHS_and_GriddedData (
 		// Dessin des bordures et frontières
 		//===================================================
 		draw_Map_Foreground(pnt, proj);
+		endLines();
 
 		//===================================================
 		// Cartouche
@@ -516,6 +553,8 @@ void MapDrawer::draw_MeteoData_Gridded
 	// draw complete colored map
 	//-------------------------------------------------------
 	plotter->draw_ColoredMapPlain (colorMapData, colorMapSmooth,pnt,proj);
+	if (plainOut != nullptr && pnt.device() == imgAll)
+		*plainOut = imgAll->copy();
 	addUsedDataCenterModel (colorMapData, plotter);
 	//-------------------------------------------------------
 
@@ -543,6 +582,7 @@ void MapDrawer::draw_MeteoData_Gridded
 		plotter->complete_listIsolines (&listIsobars, dtc,
 						   84000, 112000, isobarsStep*100, proj);
         plotter->draw_listIsolines (listIsobars, pnt,proj);
+        recordLines (isobarsPen, [&](QPainter &p) { plotter->draw_listIsolines (listIsobars, p, proj); });
 	}
 
 	if (showIsotherms0) {
@@ -552,6 +592,7 @@ void MapDrawer::draw_MeteoData_Gridded
 		plotter->complete_listIsolines (&listIsotherms0, dtc,
 						   0, 15000, isotherms0Step, proj);
         plotter->draw_listIsolines (listIsotherms0, pnt,proj);
+        recordLines (isotherms0Pen, [&](QPainter &p) { plotter->draw_listIsolines (listIsotherms0, p, proj); });
 	}
 
 	if (showGeopotential) {
@@ -561,6 +602,7 @@ void MapDrawer::draw_MeteoData_Gridded
 						   geopotentialData,
 						   geopotentialMin, geopotentialMax, geopotentialStep, proj);
         plotter->draw_listIsolines (listGeopotential, pnt,proj);
+        recordLines (geopotentialsPen, [&](QPainter &p) { plotter->draw_listIsolines (listGeopotential, p, proj); });
 	}
 	
 	if (showIsotherms) {
@@ -570,6 +612,7 @@ void MapDrawer::draw_MeteoData_Gridded
 		plotter->complete_listIsolines (&listIsotherms, dtc,
 						   -140+273.15, 80+273.15, isotherms_Step, proj);
         plotter->draw_listIsolines (listIsotherms, pnt,proj);
+        recordLines (isotherms_Pen, [&](QPainter &p) { plotter->draw_listIsolines (listIsotherms, p, proj); });
 	}
 	
 	if (showLinesThetaE) {
@@ -579,6 +622,7 @@ void MapDrawer::draw_MeteoData_Gridded
 		plotter->complete_listIsolines (&listLinesThetaE, dtc,
 						   -80+273.15, 140+273.15, linesThetaE_Step, proj);
         plotter->draw_listIsolines (listLinesThetaE, pnt,proj);
+        recordLines (linesThetaE_Pen, [&](QPainter &p) { plotter->draw_listIsolines (listLinesThetaE, p, proj); });
 	}
 
 	if (showWaveArrowsType != GRB_TYPE_NOT_DEFINED && hasWaveForArrows) {

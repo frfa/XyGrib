@@ -225,15 +225,30 @@ bool compareCities_sup(GisCity *a, GisCity *b)
 	return a->population > b->population;
 }
 //-----------------------------------------------------------------------
-void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level)
+void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level,
+                                 MapLabels *out)
 {
     pnt.setPen(QColor(40,40,40));
     pnt.setBrush(QColor(0,0,0));
-	
-    std::vector <GisCity*> lsVisibleCities;
 
-	std::vector <QRect*> lsZonesOccupees;
-	std::vector <QRect*>::iterator itz;
+	// The names' sizes are measured once (measuring the text took most of
+	// the map's drawing time with many cities), again when a font changes
+	QFont fonts[5];
+	bool fontsChanged = cityFontsGen == 0;
+	for (int i = 0; i < 5; i++) {
+		fonts[i] = Font::getFont(FontCode(FONT_MapCity_1 + i));
+		if (!(fonts[i] == cityFonts[i])) {
+			cityFonts[i] = fonts[i];
+			fontsChanged = true;
+		}
+	}
+	if (fontsChanged)
+		cityFontsGen ++;
+	if (out != nullptr)
+		for (int i = 0; i < 5; i++)
+			out->fonts[i] = fonts[i];
+
+    std::vector <GisCity*> lsVisibleCities;
 
 	// The cities around the visible area, half a screen width and height
 	// on each side, take part too (their names are clipped): which names are
@@ -254,35 +269,76 @@ void GisReader::drawCitiesNames (QPainter &pnt, Projection *proj, int level)
     }
 
 	// sort by population
-	//lsVisibleCities.sort (compareCities_sup);
 	// stable: cities of the same population (London and City of London in
 	// the data) keep the file's order. std::sort ordered them according to
 	// the other cities in the list, so the name drawn changed while dragging.
 	std::stable_sort (lsVisibleCities.begin(), lsVisibleCities.end(), compareCities_sup);
 
+	// The places taken, by cells of a grid over the screen and around it
+	// (a name is compared with the names in its cells only, not all)
+	const int cell = 64;
+	const int gx0 = -screen.width(), gy0 = -screen.height();
+	const int gw = 3 * screen.width() / cell + 2, gh = 3 * screen.height() / cell + 2;
+	std::vector <std::vector<int>> grid (size_t(gw) * gh);
+	std::vector <QRect> taken;
+	auto cellX = [&](int x) { return qBound(0, (x - gx0) / cell, gw - 1); };
+	auto cellY = [&](int y) { return qBound(0, (y - gy0) / cell, gh - 1); };
+
 	// draw if place is free
-	bool freePlace;
+	const QFont *fontSet = nullptr;
     for (auto city : lsVisibleCities) {
-			QRect *rect = new QRect();
-		city->getRectName  (&pnt, proj, rect);
-		freePlace = true;
-		for (itz = lsZonesOccupees.begin(); 
-					freePlace && itz != lsZonesOccupees.end(); ++itz) {
-			QRect *pr = *itz;
-			if (rect->intersects(*pr))
-				freePlace = false;
+		const int f = qBound(0, city->level - 1, 4);
+		proj->map2screen(city->x, city->y, &city->x0, &city->y0);
+		// the name is above the point, centred: when the point just above
+		// is taken, so is the name's place (no need to measure it)
+		const QPoint above (city->x0, city->y0 - 1);
+		bool aboveTaken = false;
+		if (!city->name.isEmpty())
+		for (int k : grid[size_t(cellY(above.y())) * gw + cellX(above.x())])
+			if (taken[k].contains(above)) {
+				aboveTaken = true;
+				break;
+			}
+		if (aboveTaken)
+			continue;
+		if (city->nameGen != cityFontsGen) {
+			const QRect prect = QFontMetrics(fonts[f]).boundingRect(city->name);
+			city->nameW = prect.width();
+			city->nameH = prect.height();
+			city->nameGen = cityFontsGen;
 		}
+		QRect rect;
+		rect.setX (city->x0 - city->nameW/2);
+		rect.setY (city->y0 - city->nameH);
+		rect.setWidth  (city->nameW);
+		rect.setHeight (city->nameH);
+		const int cx0 = cellX(rect.left()), cx1 = cellX(rect.right());
+		const int cy0 = cellY(rect.top()), cy1 = cellY(rect.bottom());
+		bool freePlace = true;
+		for (int cy = cy0; freePlace && cy <= cy1; cy++)
+			for (int cx = cx0; freePlace && cx <= cx1; cx++)
+				for (int k : grid[size_t(cy) * gw + cx])
+					if (rect.intersects(taken[k])) {
+						freePlace = false;
+						break;
+					}
 		if (freePlace) {
-			if (rect->intersects(screen))	// others only take the place
-				city->drawCityName (&pnt, rect);
-			lsZonesOccupees.push_back(rect);
+			if (rect.intersects(screen)) {	// others only take the place
+				if (fontSet != &fonts[f]) {
+					pnt.setFont(fonts[f]);
+					fontSet = &fonts[f];
+				}
+				city->drawCityName (&pnt, &rect);
+				if (out != nullptr)
+					out->labels.push_back(MapLabels::Label{QPointF(city->x0, city->y0),
+						rect.translated(-city->x0, -city->y0), f, city->name});
+			}
+			const int k = int(taken.size());
+			taken.push_back(rect);
+			for (int cy = cy0; cy <= cy1; cy++)
+				for (int cx = cx0; cx <= cx1; cx++)
+					grid[size_t(cy) * gw + cx].push_back(k);
 		}
-		else {
-			delete rect;
-		}
-    }	
-	
-	Util::cleanVectorPointers(lsZonesOccupees);
-	lsVisibleCities.clear();
+    }
 }
 

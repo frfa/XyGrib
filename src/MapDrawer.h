@@ -25,6 +25,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <memory>
 
 #include "GshhsReader.h"
+#include "MapLines.h"
+#include <functional>
 #include "GisReader.h"
 #include "Projection.h"
 #include "POI.h"
@@ -88,8 +90,22 @@ friend class Terrain;	// TODO (or not) getters setters
 						const QList<POI*>& lspois );
 
         void	initGraphicsParameters  ();
+
+		// When set, the last map drawn without its lines and labels (sea,
+		// land, colour map): shown scaled while zooming, until the map is
+		// drawn again (scaled lines and text would be thick and blurred)
+		QImage *plainOut = nullptr;
+		// and its lines (coasts, borders, rivers, isolines), with pens
+		// of a fixed width on the screen: drawn over it while zooming
+		MapLines *linesOut = nullptr;
+		MapLabels *labelsOut = nullptr;	// and its city names
 					
 	private:
+		std::unique_ptr<MapLinesRecorder> linesDev;	// into linesOut
+		QPainter *linesRec = nullptr;
+		void recordLines (const QPen &pen, const std::function<void(QPainter&)> &draw);
+		void beginLines (Projection *proj);
+		void endLines ();
 		// QImage, not QPixmap: the map is drawn in a background thread
 		QImage      *imgEarth;   // images précalculées pour accélérer l'affichage
 		QImage      *imgAll;

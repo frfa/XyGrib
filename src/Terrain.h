@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QElapsedTimer>
 #include <QImage>
 #include <QTransform>
+#include "MapLines.h"
 #include <QPen>
 
 #include "GshhsReader.h"
@@ -218,6 +219,9 @@ private:
     // once in the interface thread, as before.
     struct MapImage {
         QImage     map;          // margin + view + margin
+        QImage     plain;        // the same without lines and labels (zooming)
+        MapLines   lines;        // its lines, drawn over plain (zooming)
+        MapLabels  labels;       // its city names, drawn over them (zooming)
         QPoint     margin;       // left and top margins (the view's place)
         QTransform place;        // image -> view (as it was at frame)
         bool       isOverview = false;
