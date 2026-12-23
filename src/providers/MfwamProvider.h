@@ -33,6 +33,8 @@ public:
     static bool handles(const QString &atmModel, const QString &wvModel);
     static bool useRegional(float x0, float x1, float y0, float y1);
     static int horizonHours(bool regional);
+    static QString fileUrl(const QString &baseUrl, const QString &runId,
+                           const QString &resCode, int hour);
     static QList<int> stepsFor(int days, int interval, bool regional);
     static qint64 bytesPerStep(bool regional, bool sgwh, bool wtot,
                                bool swell, bool wwav, bool wvwind);

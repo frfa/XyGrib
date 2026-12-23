@@ -244,8 +244,7 @@ void MeteoFranceProvider::startDownload(const GribRequestParams &params)
     bytesDownloaded = 0;
     tries = 0;
 
-    baseUrl = Util::getSetting("meteoFranceOpenDataUrl", QString(BASE_URL)).toString();
-    while (baseUrl.endsWith('/')) baseUrl.chop(1);
+    baseUrl = openDataUrl();
 
     int modelMax = 102;
     if (params.atmModel.startsWith("Arome")) {
@@ -259,6 +258,9 @@ void MeteoFranceProvider::startDownload(const GribRequestParams &params)
 
     maxHour = qMin(params.days * 24, modelMax);
     interval = params.interval > 0 ? params.interval : 3;
+    const bool fixedRun = !params.cycleDate.isEmpty();
+    if (fixedRun && !params.forecastHours.isEmpty())
+        maxHour = qMin(params.forecastHours.last(), modelMax);
 
     wantedParams.clear();
     if (params.pressure) wantedParams << param(0, 3, 1);        // MSL pressure
@@ -274,7 +276,28 @@ void MeteoFranceProvider::startDownload(const GribRequestParams &params)
     emit signalGribStartLoadData();
     emit signalGribSendMessage(tr("Météo-France: looking for the latest run..."));
     emit signalGribReadProgress(1, 0, 1);
+    if (fixedRun) {
+        runs << QString("%1-%2-%3T%4:00:00Z")
+                .arg(params.cycleDate.left(4), params.cycleDate.mid(4, 2),
+                     params.cycleDate.mid(6, 2), params.cycle);
+        runIndex = 0;
+        listNextRun();
+        return;
+    }
     listRuns();
+}
+
+QString MeteoFranceProvider::openDataUrl()
+{
+    QString url = Util::getSetting("meteoFranceOpenDataUrl", QString(BASE_URL)).toString();
+    while (url.endsWith('/')) url.chop(1);
+    return url;
+}
+
+QString MeteoFranceProvider::listingUrl(const QString &baseUrl, const QString &run,
+                                        const QString &modelDir)
+{
+    return QString("%1/?list-type=2&prefix=pnt/%2/%3/SP1/").arg(baseUrl, run, modelDir);
 }
 
 void MeteoFranceProvider::listRuns()
@@ -289,10 +312,10 @@ void MeteoFranceProvider::listNextRun()
         return;
     }
     run = runs[runIndex];
-    get(QString("%1/?list-type=2&prefix=pnt/%2/%3/SP1/").arg(baseUrl, run, modelDir), LIST_FILES);
+    get(listingUrl(baseUrl, run, modelDir), LIST_FILES);
 }
 
-void MeteoFranceProvider::readRunFiles(const QByteArray &data)
+QVector<MeteoFranceProvider::File> MeteoFranceProvider::parseListing(const QByteArray &data)
 {
     static const QRegularExpression re("__(\\d{2,3})H(\\d{2,3})H__.*\\.grib2$");
     QXmlStreamReader xml(data);
@@ -311,7 +334,22 @@ void MeteoFranceProvider::readRunFiles(const QByteArray &data)
     }
     std::sort(all.begin(), all.end(),
               [](const File &a, const File &b) { return a.firstHour < b.firstHour; });
+    return all;
+}
 
+bool MeteoFranceProvider::listingReaches(const QByteArray &xml, int hour)
+{
+    int reached = -1;
+    for (const File &f : parseListing(xml)) {
+        if (f.firstHour > hour) break;
+        reached = f.lastHour;
+    }
+    return reached >= hour;
+}
+
+void MeteoFranceProvider::readRunFiles(const QByteArray &data)
+{
+    const QVector<File> all = parseListing(data);
     // The files of a run appear one by one
     files.clear();
     int reached = 0;
@@ -406,13 +444,17 @@ bool MeteoFranceProvider::isMessageWanted(const Message &m) const
 {
     if (m.hour > maxHour)
         return false;
+    // With a fixed run, keep only the listed hours (the waves have no +0 h)
+    const auto listed = [this](int h) {
+        return requestParams.cycleDate.isEmpty() || requestParams.forecastHours.contains(h);
+    };
     if (m.param == PARAM_GUST && interval > 1) {
         if (m.hour <= 0)
             return false;
         const int bucketEnd = ((m.hour + interval - 1) / interval) * interval;
-        return bucketEnd <= maxHour;
+        return bucketEnd <= maxHour && listed(bucketEnd);
     }
-    return m.hour % interval == 0;
+    return m.hour % interval == 0 && listed(m.hour);
 }
 
 void MeteoFranceProvider::fetchMessage()

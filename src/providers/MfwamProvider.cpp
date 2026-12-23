@@ -217,6 +217,12 @@ void MfwamProvider::abort()
 
 QString MfwamProvider::stepUrl(const QString &runId, int hour) const
 {
+    return fileUrl(baseUrl, runId, resCode, hour);
+}
+
+QString MfwamProvider::fileUrl(const QString &baseUrl, const QString &runId,
+                               const QString &resCode, int hour)
+{
     QString hhh = QString::number(hour).rightJustified(3, '0');
     return QString("%1/pnt/%2/vague-surcote/MFWAM/%3/SP1/vague-surcote-MFWAM__%3__SP1__%4H__%2.grib2")
             .arg(baseUrl, runId, resCode, hhh);
@@ -298,18 +304,32 @@ void MfwamProvider::startDownload(const GribRequestParams &params)
     resCode = regional ? "0025" : "01";
 
     int interval = params.interval > 0 ? params.interval : 3;
-    forecastHours = stepsFor(params.days, interval, regional);
+    const bool fixedRun = !params.cycleDate.isEmpty();
+    if (fixedRun) {
+        forecastHours.clear();
+        for (int h : params.forecastHours)
+            forecastHours.append(h);
+    } else {
+        forecastHours = stepsFor(params.days, interval, regional);
+    }
     if (forecastHours.isEmpty()) {
         emit signalGribLoadError(tr("No wave forecast steps requested."));
         return;
     }
 
-    if (regional && params.days * 24 > horizonHours(true))
+    if (!fixedRun && regional && params.days * 24 > horizonHours(true))
         notes << tr("the 0.025° grid covers up to +51 h");
 
     emit signalGribStartLoadData();
     emit signalGribSendMessage(tr("Météo-France: looking for the latest MFWAM run..."));
     emit signalGribReadProgress(1, 0, 100);
+    if (fixedRun) {
+        selectedRun = QString("%1-%2-%3T%4:00:00Z")
+                .arg(params.cycleDate.left(4), params.cycleDate.mid(4, 2),
+                     params.cycleDate.mid(6, 2), params.cycle);
+        startSteps();
+        return;
+    }
     listRuns();
 }
 
