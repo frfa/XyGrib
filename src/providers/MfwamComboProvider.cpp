@@ -87,7 +87,8 @@ void MfwamComboProvider::startDownload(const GribRequestParams &params)
     baseUrl = MeteoFranceProvider::openDataUrl();
     const bool last = params.cycle.isEmpty() || params.cycle.toLower() == "last";
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    QDateTime t(now.date(), QTime(now.time().hour() / 3 * 3, 0), Qt::UTC);
+    const QDateTime t = now.addSecs(-(now.time().hour() % 3 * 3600
+                                      + now.time().minute() * 60 + now.time().second()));
     candidates.clear();
     for (int back = 0; back <= BACK_HOURS; back += 3) {
         const QDateTime run = t.addSecs(-back * 3600);

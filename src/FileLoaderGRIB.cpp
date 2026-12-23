@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "providers/EcmwfProvider.h"
 #include "providers/MeteoFranceProvider.h"
 #include "providers/MfwamProvider.h"
+#include "providers/MfwamComboProvider.h"
 #include "providers/LegacyProxyProvider.h"
 #include "Util.h"
 
@@ -144,6 +145,10 @@ void FileLoaderGRIB::getGribFile(
         activeProvider = new DwdIconProvider(networkManager, this);
     } else if (atmModel == "ECMWF") {
         activeProvider = new EcmwfProvider(networkManager, this);
+    } else if (MfwamComboProvider::handles(atmModel, wvModel)
+               && (sgwh || swell || wwav || wtot)) {
+        // AROME together with MFWAM waves, in a single file
+        activeProvider = new MfwamComboProvider(networkManager, this);
     } else if (atmModel.contains("Arpege") || atmModel.contains("Arome")) {
         activeProvider = new MeteoFranceProvider(networkManager, this);
     } else {
