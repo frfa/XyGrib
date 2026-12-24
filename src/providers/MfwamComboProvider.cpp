@@ -15,6 +15,17 @@ namespace {
 const int MAX_HOUR = 48;
 const int MAX_RETRIES = 2;
 const int BACK_HOURS = 48;      // how far back a run is looked for
+
+// MFWAM 0.025 stops at +48 h on the 00z and 12z runs, at +42 h on 06z and 18z
+QVector<int> hoursInRun(const QVector<int> &hours, const QString &run)
+{
+    const int horizon = (run.mid(11, 2).toInt() % 12 == 0) ? MAX_HOUR : 42;
+    QVector<int> out;
+    for (int h : hours) {
+        if (h <= horizon) out.append(h);
+    }
+    return out;
+}
 }
 
 MfwamComboProvider::MfwamComboProvider(QNetworkAccessManager *manager, QObject *parent)
@@ -83,14 +94,14 @@ void MfwamComboProvider::startDownload(const GribRequestParams &params)
     emit signalGribStartLoadData();
     emit signalGribSendMessage(tr("Météo-France: looking for the latest AROME + MFWAM run..."));
 
-    // Runs are 3 h apart: newest first, never in the future
+    // MFWAM runs are 6 h apart: newest first, never in the future
     baseUrl = MeteoFranceProvider::openDataUrl();
     const bool last = params.cycle.isEmpty() || params.cycle.toLower() == "last";
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    const QDateTime t = now.addSecs(-(now.time().hour() % 3 * 3600
+    const QDateTime t = now.addSecs(-(now.time().hour() % 6 * 3600
                                       + now.time().minute() * 60 + now.time().second()));
     candidates.clear();
-    for (int back = 0; back <= BACK_HOURS; back += 3) {
+    for (int back = 0; back <= BACK_HOURS; back += 6) {
         const QDateTime run = t.addSecs(-back * 3600);
         if (last || run.time().hour() == params.cycle.toInt())
             candidates << run.toString("yyyy-MM-dd'T'HH':00:00Z'");
@@ -109,7 +120,7 @@ void MfwamComboProvider::sendProbe()
     const QString run = candidates.first();
     const QString url = (probeStage == 0)
             ? MeteoFranceProvider::listingUrl(baseUrl, run, "arome/0025")
-            : MfwamProvider::fileUrl(baseUrl, run, "0025", hours.last());
+            : MfwamProvider::fileUrl(baseUrl, run, "0025", hoursInRun(hours, run).last());
 
     QNetworkRequest request = Util::makeNetworkRequest(url);
 #if QT_VERSION >= QT_VERSION_CHECK(5,15,0)
@@ -156,7 +167,8 @@ void MfwamComboProvider::slotProbeFinished()
 
     if (probeStage == 0) {
         const QByteArray xml = ok ? reply->readAll() : QByteArray();
-        if (ok && MeteoFranceProvider::listingReaches(xml, hours.last())) {
+        if (ok && MeteoFranceProvider::listingReaches(xml,
+                       hoursInRun(hours, candidates.first()).last())) {
             probeStage = 1;
             sendProbe();
             return;
@@ -171,6 +183,7 @@ void MfwamComboProvider::slotProbeFinished()
         nextCandidate();
         return;
     }
+    hours = hoursInRun(hours, candidates.first());
     emit signalGribSendMessage(tr("AROME + MFWAM: run %1z").arg(candidates.first().left(13)));
     startWaves();
 }
@@ -234,6 +247,10 @@ void MfwamComboProvider::slotAtmData(QByteArray *content, QString)
             .arg(run.left(10).remove('-'), run.mid(11, 2));
     QString msg = tr("AROME + MFWAM data downloaded (run %1z) - Source: Météo-France")
                       .arg(run.left(13));
+    const int asked = commonHours(requestParams.days,
+            requestParams.interval > 0 ? requestParams.interval : 3).last();
+    if (hours.last() < asked)
+        msg += "\n" + tr("MFWAM limits this run to +%1 h").arg(hours.last());
     if (!skippedRun.isEmpty())
         msg += "\n" + tr("The newer run %1z is not complete for both models yet")
                           .arg(skippedRun.left(13));

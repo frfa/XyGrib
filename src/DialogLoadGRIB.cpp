@@ -1714,7 +1714,7 @@ void DialogLoadGRIB::slotParameterUpdated ()
         const bool isArpegeEu = (atmosphericModel == "Arpege-EU");
         const int maxHour = qMin(days * 24, isArome ? (aromeCombo ? 48 : 51) : 102);
         const int step = interval > 0 ? interval : 3;
-        const int regSteps = (step == 1)
+        int regSteps = (step == 1)
                 ? 1 + qMin(maxHour, 48) + qMax(0, (maxHour - 48) / 3)
                 : 1 + maxHour / step;
         const int rainSteps = qMax(0, regSteps - 1);
@@ -1722,6 +1722,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
         const int gustSteps = (step == 1)
                 ? qMax(0, regSteps - 1)
                 : qMin(gustMax, 48) + qMax(0, (gustMax - 48) / 3);
+        if (aromeCombo)
+            --regSteps;    // no +0 h in the combined file
 
         const bool anySelected = pressure || wind || temp || humid || cloud || rain || GUSTsfc;
         const bool usePressure = pressure || !anySelected;
@@ -1823,6 +1825,10 @@ void DialogLoadGRIB::slotParameterUpdated ()
                    .arg(ecmwfDownloadMB, 0, 'f', 0);
     slotGribMessage(sizeMsg);
 
+    // AROME + MFWAM downloads whole packages: confirmed in slotBtOK() too
+    if (aromeCombo)
+        mfwamEstimateMB = estKB / 1024.0;
+
     if (estimate == 0 || (!mfDirect && !mfwamDirect && estKB > maxKB))
         btOK->setEnabled(false);
     else
@@ -1839,7 +1845,9 @@ void DialogLoadGRIB::slotBtOK()
     setCursor(Qt::WaitCursor);
     // MFWAM downloads whole messages for every step: a large request is
     // confirmed first, with its cost
-    if (MfwamProvider::handles(atmosphericModel, waveModel) && mfwamEstimateMB > 100.0) {
+    if ((MfwamProvider::handles(atmosphericModel, waveModel)
+         || MfwamComboProvider::handles(atmosphericModel, waveModel))
+        && mfwamEstimateMB > 100.0) {
         const int answer = QMessageBox::question(this, tr("Large download"),
                 tr("This request will download about %1 MB. Continue?")
                     .arg(mfwamEstimateMB, 0, 'f', 0),
