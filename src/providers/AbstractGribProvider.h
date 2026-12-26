@@ -52,9 +52,9 @@ struct GribRequestParams {
     bool wtot;   // total waves: mean direction + mean period (DWD, ECMWF, MFWAM)
     bool wvwind; // wind from the wave model: dd_10m + sp_10m (DWD, MFWAM)
 
-    // Set only by DwdComboProvider: when not empty, the DWD providers download
-    // exactly this cycle (cycleDate + cycle) and these forecast hours, without
-    // probing the server.
+    // Set only by the combo providers: when not empty, the child providers
+    // download exactly this cycle (cycleDate + cycle) and these forecast hours,
+    // without looking for the latest one.
     QString cycleDate;            // YYYYMMDD
     QVector<int> forecastHours;
 };

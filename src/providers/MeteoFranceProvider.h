@@ -32,6 +32,12 @@ public:
     void stop() override;
     void abort() override;
 
+    static QString openDataUrl();
+    static QString listingUrl(const QString &baseUrl, const QString &run,
+                              const QString &modelDir);
+    // True when the files of a run listing reach the given forecast hour
+    static bool listingReaches(const QByteArray &xml, int hour);
+
 private slots:
     void slotReplyFinished();
 
@@ -55,6 +61,7 @@ private:
 
     static bool parseHeader(const QByteArray &data, int at, Message &m);
     static int countSteps(int from, int to);
+    static QVector<File> parseListing(const QByteArray &xml);
 
     void get(const QString &url, State next, qint64 from = -1, qint64 to = -1);
     void listRuns();

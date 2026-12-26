@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DwdWaveProvider.h"
 #include "DwdIconProvider.h"
 #include "DwdComboProvider.h"
+#include "MfwamComboProvider.h"
 #include "EcmwfProvider.h"
 #include "MfwamProvider.h"
 
@@ -1373,27 +1374,29 @@ void DialogLoadGRIB::slotParameterUpdated ()
     setComboSelectors();
     // Each wave model is offered only where it can be downloaded: ECMWF waves
     // come with the direct ECMWF atmosphere and are its only wave model;
-    // Meteo-France (Arpege, Arome) direct downloads carry no wave data
+    // Arpege direct downloads carry no wave data; AROME pairs with MFWAM only
     const bool direct = !Util::getSetting("useLegacyProxyServer", false).toBool();
     const QString atm = cbModel->currentText();
     const bool ecmwfAtm = direct && atm == "ECMWF";
-    const bool noWaves = direct && (atm.startsWith("Arpege") || atm.startsWith("Arome"));
+    const bool noWaves = direct && atm.startsWith("Arpege");
+    const bool aromeAtm = direct && atm.startsWith("Arome");
     // Also hidden, since the theme does not grey out disabled entries
     auto *items = qobject_cast<QStandardItemModel *>(cbWvModel->model());
     auto *view = qobject_cast<QListView *>(cbWvModel->view());
     for (int i = 1; i < cbWvModel->count(); i++) {
-        // MFWAM (Meteo-France) is wave-only: offered without an atmosphere model
+        // MFWAM (Meteo-France): offered alone or together with AROME
         const QString wvName = cbWvModel->itemText(i);
         const bool offered = (wvName == "MFWAM")
-                ? (direct && cbModel->currentIndex() == 0)
-                : ((wvName == "ECMWF") == ecmwfAtm);
+                ? (direct && (cbModel->currentIndex() == 0 || aromeAtm))
+                : (!aromeAtm && (wvName == "ECMWF") == ecmwfAtm);
         if (items) items->item(i)->setEnabled(offered);
         if (view) view->setRowHidden(i, !offered);
     }
     if (cbWvModel->currentIndex() != 0
             && (noWaves || (cbWvModel->currentText() == "ECMWF") != ecmwfAtm
                 || (cbWvModel->currentText() == "MFWAM"
-                    && !(direct && cbModel->currentIndex() == 0)))) {
+                    && !(direct && (cbModel->currentIndex() == 0 || aromeAtm)))
+                || (aromeAtm && cbWvModel->currentText() != "MFWAM"))) {
         cbWvModel->setCurrentIndex(0);
         for (auto *chk : {chkWaveSig, chkWaveSwell, chkWaveWind,
                           chkWaveTotal, chkWaveModelWind}) {
@@ -1579,7 +1582,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
     chkWaveTotal->setEnabled(dwdDirect || comboModels || waveModel == "ECMWF"
                              || waveModel == "MFWAM");
     // Wind from the wave model (dd_10m + sp_10m): wave-only DWD and MFWAM downloads.
-    chkWaveModelWind->setEnabled(dwdDirect || waveModel == "MFWAM");
+    chkWaveModelWind->setEnabled(dwdDirect || (waveModel == "MFWAM"
+            && !MfwamComboProvider::handles(atmosphericModel, waveModel)));
     bool dwdCombo = comboModels
                     && (chkWaveSig->isChecked() || chkWaveSwell->isChecked()
                         || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
@@ -1592,6 +1596,10 @@ void DialogLoadGRIB::slotParameterUpdated ()
     bool mfDirect = noProxy && (atmosphericModel.startsWith("Arpege") || atmosphericModel.startsWith("Arome"));
     // Meteo-France MFWAM waves (MfwamProvider): wave-only, straight from Meteo-France
     bool mfwamDirect = noProxy && MfwamProvider::handles(atmosphericModel, waveModel);
+    // AROME + MFWAM in a single file (MfwamComboProvider)
+    bool aromeCombo = noProxy && MfwamComboProvider::handles(atmosphericModel, waveModel)
+                      && (chkWaveSig->isChecked() || chkWaveSwell->isChecked()
+                          || chkWaveWind->isChecked() || chkWaveTotal->isChecked());
     QString mfwamGrid;
     double ecmwfDownloadMB = 0;
     if (dwdDirect)
@@ -1704,9 +1712,9 @@ void DialogLoadGRIB::slotParameterUpdated ()
         // for the selected steps, and all hourly gust steps when interval > 1.
         const bool isArome = atmosphericModel.startsWith("Arome");
         const bool isArpegeEu = (atmosphericModel == "Arpege-EU");
-        const int maxHour = qMin(days * 24, isArome ? 51 : 102);
+        const int maxHour = qMin(days * 24, isArome ? (aromeCombo ? 48 : 51) : 102);
         const int step = interval > 0 ? interval : 3;
-        const int regSteps = (step == 1)
+        int regSteps = (step == 1)
                 ? 1 + qMin(maxHour, 48) + qMax(0, (maxHour - 48) / 3)
                 : 1 + maxHour / step;
         const int rainSteps = qMax(0, regSteps - 1);
@@ -1714,6 +1722,8 @@ void DialogLoadGRIB::slotParameterUpdated ()
         const int gustSteps = (step == 1)
                 ? qMax(0, regSteps - 1)
                 : qMin(gustMax, 48) + qMax(0, (gustMax - 48) / 3);
+        if (aromeCombo)
+            --regSteps;    // no +0 h in the combined file
 
         const bool anySelected = pressure || wind || temp || humid || cloud || rain || GUSTsfc;
         const bool usePressure = pressure || !anySelected;
@@ -1746,6 +1756,12 @@ void DialogLoadGRIB::slotParameterUpdated ()
             if (cloud)       bytes += qint64(regSteps) * szCloud;
             if (rain)        bytes += qint64(rainSteps) * szRain;
             if (GUSTsfc)     bytes += qint64(gustSteps) * szGust;
+        }
+        if (aromeCombo) {
+            const qint64 nSteps = MfwamComboProvider::commonHours(days, interval).size();
+            bytes += nSteps * MfwamProvider::bytesPerStep(true,
+                            chkWaveSig->isChecked(), chkWaveTotal->isChecked(),
+                            chkWaveSwell->isChecked(), chkWaveWind->isChecked(), false);
         }
         estimate = (int) qMin<qint64>(bytes, 2000000000LL);
     }
@@ -1809,10 +1825,19 @@ void DialogLoadGRIB::slotParameterUpdated ()
                    .arg(ecmwfDownloadMB, 0, 'f', 0);
     slotGribMessage(sizeMsg);
 
+    // AROME + MFWAM downloads whole packages: confirmed in slotBtOK() too
+    if (aromeCombo)
+        mfwamEstimateMB = estKB / 1024.0;
+
     if (estimate == 0 || (!mfDirect && !mfwamDirect && estKB > maxKB))
         btOK->setEnabled(false);
     else
         btOK->setEnabled(true);
+
+    if (aromeCombo && !MfwamProvider::useRegional(xmin, xmax, ymin, ymax)) {
+        slotGribMessage(tr("AROME + MFWAM needs an area inside 38-53 N, 8 W - 12 E."));
+        btOK->setEnabled(false);
+    }
 }
 //-------------------------------------------------------------------------------
 void DialogLoadGRIB::slotBtOK()
@@ -1820,7 +1845,9 @@ void DialogLoadGRIB::slotBtOK()
     setCursor(Qt::WaitCursor);
     // MFWAM downloads whole messages for every step: a large request is
     // confirmed first, with its cost
-    if (MfwamProvider::handles(atmosphericModel, waveModel) && mfwamEstimateMB > 100.0) {
+    if ((MfwamProvider::handles(atmosphericModel, waveModel)
+         || MfwamComboProvider::handles(atmosphericModel, waveModel))
+        && mfwamEstimateMB > 100.0) {
         const int answer = QMessageBox::question(this, tr("Large download"),
                 tr("This request will download about %1 MB. Continue?")
                     .arg(mfwamEstimateMB, 0, 'f', 0),
